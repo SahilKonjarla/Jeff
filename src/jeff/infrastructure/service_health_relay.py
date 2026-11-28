@@ -27,6 +27,7 @@ class _Listener:
     socket: socket.socket
     closing: threading.Event
     thread: threading.Thread
+    port: int
 
 
 def _request_code(request: bytes, port: int) -> int:
@@ -81,14 +82,17 @@ def _serve_request(
         code = 200 if passed and time.monotonic() < deadline else 503
     if closing.is_set():
         return
+    client.settimeout(0.25)
+    client.sendall(_response(code))
+
+
+def _response(code: int) -> bytes:
     status, body = _ANSWER[code]
-    response = (
+    return (
         f"HTTP/1.1 {code} ".encode("ascii") + status
         + b"\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nConnection: close"
         + f"\r\nContent-Length: {len(body)}\r\n\r\n".encode("ascii") + body
     )
-    client.settimeout(0.25)
-    client.sendall(response)
 
 
 class LoopbackServiceRelays:
@@ -150,8 +154,45 @@ class LoopbackServiceRelays:
             except BaseException:
                 listener.close()
                 raise
-            self._listeners[attempt.relay_job_id] = _Listener(listener, closing, thread)
+            self._listeners[attempt.relay_job_id] = _Listener(listener, closing, thread, port)
             return endpoint
+
+    def check_readiness(self, endpoint: HealthRelayEndpoint, deadline: float) -> bool:
+        if endpoint.owner_instance_id != self._owner:
+            return False
+        with self._lock:
+            entry = next((item for item in self._listeners.values() if item.port == endpoint.port), None)
+            if entry is None or self._sealed or entry.closing.is_set() or not entry.thread.is_alive():
+                return False
+        deadline = min(deadline, time.monotonic() + 3)
+        expected = _response(200)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
+            def budget() -> None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Readiness deadline elapsed.")
+                client.settimeout(remaining)
+
+            budget()
+            client.connect(("127.0.0.1", endpoint.port))
+            budget()
+            client.sendall(
+                f"GET /health HTTP/1.1\r\nHost: 127.0.0.1:{endpoint.port}\r\nConnection: close\r\n\r\n".encode("ascii")
+            )
+            observed = bytearray()
+            while len(observed) <= len(expected):
+                budget()
+                chunk = client.recv(len(expected) + 1 - len(observed))
+                if not chunk:
+                    break
+                observed.extend(chunk)
+                if not expected.startswith(observed):
+                    return False
+        with self._lock:
+            return (
+                observed == expected and not self._sealed and not entry.closing.is_set()
+                and entry.thread.is_alive() and time.monotonic() < deadline
+            )
 
     def close(self, start_job_id: UUID, *, deadline: float) -> None:
         with self._lock:

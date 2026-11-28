@@ -30,6 +30,7 @@ from jeff.infrastructure.runtime_state import Ownership
 
 from .. import runtime as _runtime
 from .compose_status import compose_logs_reader, compose_status_reader
+from .execution import reserve_reviewed_pty
 from .postgres_readback import PostgresReadback
 from .service_lifecycle import ComposedServiceLifecycle, compose_service_lifecycle
 
@@ -192,6 +193,7 @@ async def serve_postgres(
     )
     fresh: FreshExecutionService = PostgresReadback(projects, actor, identity.instance_id)
     inspection_only = True
+    configured = None
     if isinstance(actor, PostgresExecutionActor) and actor.execution_backend is not None:
         configured = _runtime.create_configured_execution(
             owner=owner,
@@ -227,6 +229,13 @@ async def serve_postgres(
 
     server = _runtime.ControlServer(owner, token, identity, actor.snapshot, on_stop=on_stop)
     server.events = events
+    if isinstance(actor, PostgresExecutionActor) and isinstance(configured, _runtime.ExecutionCoordinator):
+        execution_actor, coordinator = actor, configured
+        server.pty_review = lambda call, deadline: execution_actor.submit_pty_review(call, deadline=deadline)
+        server.pty_start = lambda call, deadline: reserve_reviewed_pty(
+            dispatcher=dispatcher, owner=owner, storage=execution_actor,
+            call=call, execution=coordinator, deadline=deadline,
+        )
     maintenance: asyncio.Task[None] | None = None
     try:
         dispatcher.start()

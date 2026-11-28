@@ -63,6 +63,7 @@ def register(
     docker_app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
     app.add_typer(docker_app, name="docker", help="Work with the project's declared Docker target.")
     service_commands.register(docker_app, client)
+    service_commands.register_project(app, client)
 
     @docker_app.command("status")
     def docker_status(

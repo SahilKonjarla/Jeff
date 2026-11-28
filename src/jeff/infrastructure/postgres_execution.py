@@ -8,6 +8,7 @@ from jeff.application.compose_lifecycle import (
     ServiceAction,
     ServiceAuthorityOperation,
     ServiceAuthorityRecord,
+    ServiceImagePull,
     ServiceStart,
 )
 from jeff.application.execution import (
@@ -20,6 +21,7 @@ from jeff.application.execution import (
     GuardedExecutionManifest,
     ReviewFault,
 )
+from jeff.application.execution.pty_authority import PtyAuthorityOperation, PtyAuthorityRecord
 from jeff.application.storage import StorageFault
 from jeff.domain.execution import AuthorityState, fingerprint
 
@@ -39,6 +41,8 @@ EXECUTION_DDL = (
     "PRIMARY KEY (attempt_id,phase))",
 )
 TTL_MS = 600_000
+AuthorityRow = AuthorityRecord | ServiceAuthorityRecord | PtyAuthorityRecord
+AuthorityCall = AuthorityOperation | ServiceAuthorityOperation | PtyAuthorityOperation
 
 
 def find_authority(
@@ -59,15 +63,25 @@ def find_service_authority(
     return record
 
 
-def _decode_authority(payload: object) -> AuthorityRecord | ServiceAuthorityRecord:
-    if isinstance(payload, dict) and payload.get("kind") == "compose_service_v1":
-        return ServiceAuthorityRecord.model_validate(payload)
+def find_pty_authority(connection: "Connection", key: UUID) -> PtyAuthorityRecord:
+    record = _find_authority(connection, key, by_claim=False)
+    if not isinstance(record, PtyAuthorityRecord):
+        raise ReviewFault("execution_not_found")
+    return record
+
+
+def _decode_authority(payload: object) -> AuthorityRow:
+    if isinstance(payload, dict):
+        if payload.get("kind") == "compose_service_v1":
+            return ServiceAuthorityRecord.model_validate(payload)
+        if payload.get("kind") == "interactive_pty_v1":
+            return PtyAuthorityRecord.model_validate(payload)
     return AuthorityRecord.model_validate(payload)
 
 
 def _find_authority(
     connection: "Connection", key: UUID, *, by_claim: bool
-) -> AuthorityRecord | ServiceAuthorityRecord:
+) -> AuthorityRow:
     column = "claim_id" if by_claim else "approval_id"
     row = connection.execute(
         f"SELECT payload FROM jeff_proof.authorities WHERE {column}=%s", (key,)
@@ -91,7 +105,7 @@ def _registered(connection: "Connection", project: UUID, root: Path) -> bool:
 
 
 def save_authority(
-    connection: "Connection", record: AuthorityRecord | ServiceAuthorityRecord
+    connection: "Connection", record: AuthorityRow
 ) -> None:
     connection.execute(
         "UPDATE jeff_proof.authorities SET claim_id=%s,payload=%s::jsonb WHERE approval_id=%s",
@@ -113,12 +127,21 @@ def decide(
 ) -> tuple[ServiceAuthorityRecord, bool]: ...
 
 
+@overload
 def decide(
-    connection: "Connection", operation: AuthorityOperation | ServiceAuthorityOperation,
+    connection: "Connection", operation: PtyAuthorityOperation, owner: UUID, now: int,
+    *, live_proposals: set[UUID],
+) -> tuple[PtyAuthorityRecord, bool]: ...
+
+
+def decide(
+    connection: "Connection", operation: AuthorityCall,
     owner: UUID, now: int, *, live_proposals: set[UUID],
-) -> tuple[AuthorityRecord | ServiceAuthorityRecord, bool]:
-    service_operation = isinstance(operation, ServiceAuthorityOperation)
-    find = find_service_authority if service_operation else find_authority
+) -> tuple[AuthorityRow, bool]:
+    find = (
+        find_service_authority if isinstance(operation, ServiceAuthorityOperation)
+        else find_pty_authority if isinstance(operation, PtyAuthorityOperation) else find_authority
+    )
     if operation.owner_instance_id != owner or not _registered(
         connection, operation.project_id, operation.canonical_root
     ):
@@ -173,10 +196,13 @@ def decide(
                 is not None
             ):
                 raise ReviewFault("execution_outcome_unknown")
-            if isinstance(record, ServiceAuthorityRecord) and not isinstance(record.manifest, ServiceStart):
-                from .postgres_service_lifecycle import validate_new_stop
+            if isinstance(record, ServiceAuthorityRecord):
+                from .postgres_service_lifecycle import require_pull_schema, validate_new_stop
 
-                validate_new_stop(connection, record.manifest)
+                if isinstance(record.manifest, ServiceImagePull):
+                    require_pull_schema(connection)
+                elif not isinstance(record.manifest, ServiceStart):
+                    validate_new_stop(connection, record.manifest)
             update: dict[str, object] = dict(
                 state=AuthorityState.CONSUMED,
                 claim_id=uuid4(),
@@ -199,8 +225,12 @@ def decide(
 
 
 def _propose(
-    operation: AuthorityOperation | ServiceAuthorityOperation, owner: UUID, now: int
-) -> AuthorityRecord | ServiceAuthorityRecord:
+    operation: AuthorityCall, owner: UUID, now: int
+) -> AuthorityRow:
+    if isinstance(operation, PtyAuthorityOperation):
+        from .postgres_pty_authority import propose
+
+        return propose(operation, owner, now)
     action: ServiceAction | GuardedExecutionManifest | None
     if isinstance(operation, ServiceAuthorityOperation):
         action = operation.manifest

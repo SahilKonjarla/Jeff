@@ -28,6 +28,17 @@ from test_compose_lifecycle import _attempt, _resources, _start, _stop
         ("created_policy", ["network.create", "container.create"]),
         ("start_drift", ["network.create", "container.create"]),
         ("stop_drift", ["network.create", "container.create", "container.start"]),
+        *[
+            (fault, ["network.create", "container.create", "container.start", "container.stop", *tail])
+            for fault, tail in (
+                ("remove_success", ["container.rm", "network.rm"]),
+                ("remove_drift", []),
+                ("remove_running", []),
+                ("remove_container_unknown", ["container.rm"]),
+                ("remove_network_in_use", ["container.rm"]),
+                ("remove_network_unknown", ["container.rm", "network.rm"]),
+            )
+        ],
     ],
 )
 def test_fixture_actions_verify_exact_target_and_never_retry(
@@ -64,7 +75,23 @@ def test_fixture_actions_verify_exact_target_and_never_retry(
                 {"/unexpected": {}} if fault == "image_volume" else None,
             ]
         elif args[1] == "ls":
+            if args[-1].startswith("id="):
+                identity = container.id if args[0] == "container" else network.id
+                assert args[-2:] == ("--filter", f"id={identity}")
+                if args[0] == "container" and fault == "remove_container_unknown":
+                    return (container.id + "\n").encode()
+                return b""
             return b"collision\n" if fault == "collision" else b""
+        elif args[:2] == ("container", "rm"):
+            assert state == "exited" and args == ("container", "rm", "--", container.id)
+            seen.append("container.rm")
+            return (container.id + "\n").encode()
+        elif args[:2] == ("network", "rm"):
+            assert seen[-1] == "container.rm" and args == ("network", "rm", "--", network.id)
+            seen.append("network.rm")
+            if fault == "remove_network_unknown":
+                raise DockerBackendFault("docker_mutation_unconfirmed")
+            return (network.id + "\n").encode()
         elif args[:2] == ("network", "create"):
             seen.append("network.create")
             assert "--internal" in args and "bridge" in args
@@ -98,7 +125,9 @@ def test_fixture_actions_verify_exact_target_and_never_retry(
             assert args[-2:] == ("--", network.id)
             value = [
                 network.id, network.created_at, True, "bridge", str(attempt.job_id), start.digest,
-                [container.id, None] if state == "running" else [None],
+                [container.id, None]
+                if state == "running" or fault == "remove_network_in_use" and "container.rm" in seen
+                else [None],
             ]
         else:
             assert args[:2] == ("container", "inspect") and args[-2:] == ("--", container.id)
@@ -119,7 +148,7 @@ def test_fixture_actions_verify_exact_target_and_never_retry(
     def lifecycle() -> None:
         assert adapter.verify(start, deadline=deadline) == start.digest
         assert adapter.create(attempt, deadline=deadline) == resources
-        nonlocal drift
+        nonlocal drift, state
         drift = fault == "start_drift"
         assert adapter.start(attempt, resources, deadline=deadline) == resources
         stop = _stop(attempt, resources)
@@ -133,8 +162,23 @@ def test_fixture_actions_verify_exact_target_and_never_retry(
         assert adapter.verify(stop, deadline=deadline) == stop.digest
         drift = fault == "stop_drift"
         assert adapter.stop(_attempt(stop), deadline=deadline) == resources
+        if fault is not None and fault.startswith("remove_"):
+            drift = fault == "remove_drift"
+            if fault == "remove_running":
+                state = "running"
+            if fault in ("remove_drift", "remove_running"):
+                with pytest.raises(DockerBackendFault, match="docker_ownership_unconfirmed"):
+                    adapter.remove_confirmed_stopped(stop, deadline=deadline)
+                return
+            expected = {
+                "remove_success": "removed",
+                "remove_container_unknown": "unknown",
+                "remove_network_in_use": "container_removed",
+                "remove_network_unknown": "container_removed",
+            }
+            assert adapter.remove_confirmed_stopped(stop, deadline=deadline) == expected[fault]
 
-    if fault is None:
+    if fault is None or fault.startswith("remove_"):
         lifecycle()
     else:
         with pytest.raises(DockerBackendFault):

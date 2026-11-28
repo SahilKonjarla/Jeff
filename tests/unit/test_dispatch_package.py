@@ -134,7 +134,7 @@ def test_dispatch_model_schemas_match_current_runtime_contract() -> None:
                 "NativeListener", "ProcessPortsData", "ProcessPortsSuccess",
                 "ProcessListData", "ProcessListSuccess", "ComposeLogsData", "ComposeLogsSuccess",
                 "ServiceCommandSuccess", "ServiceReview", "ServiceWorkResult", "ServiceStart",
-                "ServiceStop", "ServiceRestart", "ServiceTarget", "ServiceResources", "ResourceIdentity",
+                "ServiceStop", "ServiceRestart", "ServiceRemove", "ServiceImagePull", "ServiceTarget", "ServiceResources", "ResourceIdentity",
                 "HealthRelayEndpoint", "HealthRelayGrant", "AuthorityState",
             ):
                 del schema["$defs"][added]

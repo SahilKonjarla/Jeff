@@ -3,15 +3,17 @@
 import json
 import time
 from pathlib import Path
-from typing import cast
-from uuid import uuid4
+from typing import Literal, cast
+from uuid import UUID, uuid4
 
 import pytest
 from typer.testing import CliRunner
 
-from jeff.application.compose_lifecycle import ServiceAction, ServiceAttempt, ServiceResources
+from jeff.application.compose_lifecycle import (
+    ServiceAction, ServiceAttempt, ServiceImagePull, ServiceResources,
+)
 from jeff.application.compose_service_commands import ServiceCommands
-from jeff.application.compose_service_worker import ServiceWorker
+from jeff.application.compose_service_worker import HealthRelayEndpoint, RemovalOutcome, ServiceWorker
 from jeff.application.dispatch import DispatchReply, ProjectCall, ProjectClient
 from jeff.application.runtime import RuntimeIdentityData
 from jeff.application.storage import GuardedRuntimeSettings, HistorySettings, StorageReadiness
@@ -25,9 +27,11 @@ from test_compose_lifecycle import _resources, _start
 from test_postgres_service_lifecycle import _Database
 
 
-@pytest.mark.parametrize("uncertain_restart", [False, True])
+@pytest.mark.parametrize("uncertain_restart, removal", [
+    (True, "unknown"), (False, "removed"), (False, "container_removed"), (False, "unknown"),
+])
 def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, uncertain_restart: bool,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, uncertain_restart: bool, removal: RemovalOutcome,
 ) -> None:
     project = Project(uuid4(), tmp_path.resolve())
     monkeypatch.chdir(project.root)
@@ -70,6 +74,11 @@ def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
         def verify(self, action: ServiceAction, *, deadline: float) -> str:
             return action.digest
 
+        def pull(self, attempt: ServiceAttempt, *, deadline: float) -> Literal["acquired"]:
+            assert isinstance(attempt.manifest, ServiceImagePull)
+            effects.append("pull")
+            return "acquired"
+
         def create(self, attempt: ServiceAttempt, *, deadline: float) -> ServiceResources:
             effects.append("create")
             return resources
@@ -86,12 +95,36 @@ def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
                 raise RuntimeError("Restart result unconfirmed")
             return resources
 
+        def remove(self, attempt: ServiceAttempt, *, deadline: float) -> RemovalOutcome:
+            effects.append("remove")
+            return removal
+
         def stop(self, attempt: ServiceAttempt, *, deadline: float) -> ServiceResources:
             effects.append("stop")
             return resources
 
+    class Relays:
+        def open(
+            self, attempt: ServiceAttempt, resources: ServiceResources, *, deadline: float
+        ) -> HealthRelayEndpoint:
+            return HealthRelayEndpoint(owner_instance_id=owner, port=53129)
+
+        def close(self, start_job_id: UUID, *, deadline: float) -> None:
+            pass
+
+    readiness_checks: list[int] = []
+
+    def readiness(relay: HealthRelayEndpoint, deadline: float) -> bool:
+        assert relay.owner_instance_id == owner and deadline > time.monotonic()
+        readiness_checks.append(relay.port)
+        return removal == "removed"
+
     backend = Backend()
-    commands = ServiceCommands(journal, backend, ServiceWorker(journal, backend, owner), start, owner)
+    registry_digest = "sha256:" + "c" * 64
+    commands = ServiceCommands(
+        journal, backend, ServiceWorker(journal, backend, owner, relays=Relays()), start, owner,
+        pull_registry_digest=registry_digest, readiness=readiness,
+    )
 
     class Client:
         def execute(self, call: ProjectCall) -> DispatchReply:
@@ -104,8 +137,9 @@ def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
 
     app = create_app(lambda: cast(ProjectClient, Client()), forbidden)
 
-    def cli(*args: str, code: int = 0):
-        result = CliRunner().invoke(app, ["docker", "service", *args, "--json"])
+    def cli(*args: str, code: int = 0, workflow: bool = False):
+        group = ["project"] if workflow else ["docker", "service"]
+        result = CliRunner().invoke(app, [*group, *args, "--json"])
         assert result.exit_code == code, (result.output, result.exception)
         return json.loads(result.stdout)
 
@@ -114,14 +148,34 @@ def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
         missing = cli("propose-start", "api", code=1)
         assert missing["error"]["code"] == "service_unavailable" and not db.authorities
         db.schema_ready = True
-        reviewed = cli("propose-start", "api")["data"]
+        db.removal_schema_ready = False
+        assert cli("propose-pull", "api", code=1)["error"]["code"] == "service_unavailable"
+        db.removal_schema_ready = True
+        pull = cli("propose-pull", "api")["data"]
+        assert pull["manifest"]["registry_digest"] == registry_digest
+        cli("approve", pull["approval_id"], "--digest", pull["digest"])
+        assert not effects
+        cli("apply", pull["approval_id"], "--digest", pull["digest"], workflow=True, code=1)
+        assert not effects
+        pulled = cli("apply", pull["approval_id"], "--digest", pull["digest"])["data"]
+        assert pulled["outcome"] == "acquired" and pulled["terminal_recorded"]
+        assert pulled["health_relay"] is None and effects == ["pull"]
+        cli("apply", pull["approval_id"], "--digest", pull["digest"], code=1)
+        assert effects == ["pull"]
+        effects.clear()
+        reviewed = cli("up", workflow=True)["data"]
         aid, digest = reviewed["approval_id"], reviewed["digest"]
         assert digest == start.digest and reviewed["state"] == "pending"
         assert cli("apply", aid, "--digest", digest, code=1)["error"]["code"] == "service_conflict"
         cli("approve", aid, "--digest", "0" * 64, code=1)
-        assert cli("approve", aid, "--digest", digest)["data"]["state"] == "approved"
-        assert not effects
-        assert cli("apply", aid, "--digest", digest)["data"]["outcome"] == "running"
+        assert cli("approve", aid, "--digest", digest, workflow=True)["data"]["state"] == "approved"
+        assert not effects and not readiness_checks
+        started = cli(
+            "apply", aid, "--digest", digest, workflow=True, code=0 if removal == "removed" else 1
+        )
+        assert started["data"]["outcome"] == "running"
+        assert started["readiness"] == ("ready" if removal == "removed" else "unconfirmed")
+        assert readiness_checks == [53129] and effects == ["create", "start"]
         cli("apply", aid, "--digest", digest, code=1)
         restart = cli("propose-restart", reviewed["job_id"])["data"]
         assert restart["manifest"]["action"] == "restart" and restart["digest"] != digest
@@ -139,13 +193,31 @@ def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
         if uncertain_restart:
             assert response["health_relay"] is None and effects == ["create", "start", "restart"]
             return
-        stop = cli("propose-stop", reviewed["job_id"])["data"]
+        cli("propose-remove", reviewed["job_id"], code=1)
+        stop = cli("down", reviewed["job_id"], workflow=True)["data"]
         assert stop["manifest"]["resources"] == resources.model_dump(mode="json")
         assert stop["manifest"]["start_manifest_digest"] == digest
         assert effects == ["create", "start", "restart"]
         cli("approve", stop["approval_id"], "--digest", stop["digest"])
-        assert cli("apply", stop["approval_id"], "--digest", stop["digest"])["data"]["outcome"] == "stopped"
+        stopped = cli("apply", stop["approval_id"], "--digest", stop["digest"], workflow=True)
+        assert stopped["data"]["outcome"] == "stopped" and "readiness" not in stopped
         assert effects == ["create", "start", "restart", "stop"]
         cli("propose-restart", reviewed["job_id"], code=1)
+        db.removal_schema_ready = False
+        assert cli("propose-remove", reviewed["job_id"], code=1)["error"]["code"] == "service_unavailable"
+        db.removal_schema_ready = True
+        remove = cli("down", reviewed["job_id"], "--remove", workflow=True)["data"]
+        assert remove["manifest"]["stop_job_id"] == stop["job_id"]
+        assert remove["manifest"]["stop_manifest_digest"] == stop["digest"]
+        cli("approve", remove["approval_id"], "--digest", remove["digest"])
+        assert effects == ["create", "start", "restart", "stop"]
+        result = cli(
+            "apply", remove["approval_id"], "--digest", remove["digest"],
+            code=0 if removal == "removed" else 1, workflow=True,
+        )["data"]
+        assert result["outcome"] == removal and result["terminal_recorded"]
+        cli("apply", remove["approval_id"], "--digest", remove["digest"], code=1)
+        cli("propose-remove", reviewed["job_id"], code=1)
+        assert effects == ["create", "start", "restart", "stop", "remove"]
     finally:
         journal.close()

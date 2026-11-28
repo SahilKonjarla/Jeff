@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -24,6 +25,9 @@ from .. import runtime as _runtime
 
 if TYPE_CHECKING:
     from jeff.infrastructure.postgres_execution_actor import PostgresExecutionActor
+    from jeff.infrastructure.runtime_dispatch import RuntimeDispatcher
+    from jeff.infrastructure.runtime_execution.pty_launch import PtyLaunchCall
+    from jeff.infrastructure.runtime_pty_reservation import PtyReservation
 
 
 def _attach_log_tail(capture: DockerOutputCapture, tail: LiveLogTail) -> None:
@@ -105,6 +109,55 @@ def create_internal_execution(
             limit, run_token=token, approved_paths=paths
         ),
     )
+
+
+def reserve_reviewed_pty(
+    *, dispatcher: RuntimeDispatcher, owner: Ownership, storage: PostgresExecutionActor,
+    call: PtyLaunchCall, execution: ExecutionCoordinator, deadline: float,
+) -> PtyReservation:
+    """Private composition for one already-reviewed PTY; no approval or public CLI here."""
+    from jeff.infrastructure.runtime_execution.guard_artifacts import InstalledGuardVerifier
+    from jeff.infrastructure.runtime_execution.pty_docker import PtyDockerTransport
+    from jeff.infrastructure.runtime_execution.pty_launch import LaunchedPtyLifetime, PtyLaunchController
+    from jeff.infrastructure.runtime_execution.pty_owned_backend import PtyOwnedBackend
+    from jeff.infrastructure.runtime_pty_reservation import PtyLaunchRefused
+
+    owner.check()
+    configuration = storage.execution_backend
+    verifier, controller = execution.verifier, execution.controller
+    if (
+        storage.owner is not owner or storage.snapshot().state != "ready" or configuration is None
+        or execution.instance_id != storage.instance_id
+        or not isinstance(verifier, _runtime.DockerTargetInspector)
+        or not isinstance(controller, _runtime.DockerJobController)
+        or not isinstance(controller.backend, _runtime.DockerLifecycleCLI)
+    ):
+        raise _runtime.DockerBackendFault("docker_authority_required")
+    cli = controller.backend
+    declarations = tuple(item for item in configuration.declarations if item.profile == call.job_manifest.profile)
+    if len(declarations) != 1:
+        raise _runtime.DockerBackendFault("docker_target_mismatch")
+
+    def open_session(end: float) -> LaunchedPtyLifetime:
+        try:
+            owner.check()
+            InstalledGuardVerifier(configuration.guard).check(call.job_manifest, deadline=end)
+            if verifier.identity != configuration.binary or cli.identity != configuration.binary:
+                raise _runtime.DockerBackendFault("docker_target_mismatch")
+        except Exception:
+            raise PtyLaunchRefused from None
+        transport = PtyDockerTransport(cli, verifier, execution.inputs, declarations[0], cli.home)
+        backend = PtyOwnedBackend(transport, cli, storage)
+        controller = PtyLaunchController(storage, backend, storage.instance_id, clock_ms=lambda: time.monotonic_ns() // 1_000_000)
+        end_ms = int(end * 1000)
+        outcome = controller.start(call, deadline_ms=end_ms).outcome
+        if outcome == "refused":
+            raise PtyLaunchRefused
+        if outcome != "bootstrap_sent":
+            raise _runtime.DockerBackendFault("docker_authority_required")
+        return LaunchedPtyLifetime(controller.open_worker_session(deadline_ms=end_ms))
+
+    return dispatcher.reserve_pty(open_session, deadline=deadline)
 
 
 def create_configured_execution(

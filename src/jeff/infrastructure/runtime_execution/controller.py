@@ -148,18 +148,11 @@ class DockerJobController:
         deadline: float,
         created_at: str | None = None,
     ) -> dict[str, object]:
-        self._engine(intent, deadline)
-        raw = self.backend.inspect(intent.target.endpoint, container_id, deadline=deadline)
-        self._engine(intent, deadline)
-        labels = _mapping(_mapping(raw.get("Config")).get("Labels"))
-        if (
-            raw.get("Id") != container_id
-            or any(labels.get(k) != v for k, v in ownership_labels(intent).items())
-            or not isinstance(raw.get("Created"), str)
-            or (created_at is not None and raw.get("Created") != created_at)
-        ):
-            raise DockerBackendFault("docker_ownership_unconfirmed")
-        return raw
+        return policy.inspect_exact_owned(
+            container_id, created_at, ownership_labels(intent),
+            check_engine=lambda: self._engine(intent, deadline),
+            inspect=lambda: self.backend.inspect(intent.target.endpoint, container_id, deadline=deadline),
+        )
 
     @staticmethod
     def _safe_config(handle: DockerOwnedContainer, raw: dict[str, object]) -> None:

@@ -31,7 +31,10 @@ include = ["jeff*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-"jeff.infrastructure.runtime_execution" = ["jeff-job-guard-linux-arm64", "jeff-job-guard-linux-amd64"]
+"jeff.infrastructure.runtime_execution" = [
+    "jeff-job-guard-linux-arm64", "jeff-job-guard-linux-amd64",
+    "pty_guest_candidate.py.guest", "pty_fixture.py.guest", "pty_child.guest",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

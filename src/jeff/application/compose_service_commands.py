@@ -1,13 +1,15 @@
 """Project-scoped public service review; only Apply reaches the existing worker."""
 
 import time
+from collections.abc import Callable
 from typing import Literal, Protocol, Self
 from uuid import UUID
 
-from pydantic import model_validator
+from pydantic import Field, StrictBool, model_validator
 
 from jeff.application.compose_lifecycle import (
     Digest,
+    ServiceImagePull,
     ServiceAction,
     ServiceAuthorityOperation,
     ServiceAuthorityRecord,
@@ -16,6 +18,7 @@ from jeff.application.compose_lifecycle import (
     _Fact,
 )
 from jeff.application.compose_service_worker import (
+    HealthRelayEndpoint,
     ServiceBackend,
     ServiceJournal,
     ServiceWork,
@@ -31,20 +34,22 @@ from .compose_status import ComposeName
 
 
 class ServiceCommand(_Fact):
-    operation: Literal["propose-start", "propose-stop", "propose-restart", "approve", "apply"]
+    operation: Literal["propose-start", "propose-stop", "propose-restart", "propose-remove", "propose-pull", "approve", "apply"]
     service: ComposeName | None = None
     start_job_id: UUID | None = None
     approval_id: UUID | None = None
     digest: Digest | None = None
+    project_workflow: StrictBool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def exact_arguments(self) -> Self:
         targeted = self.operation in ("approve", "apply")
         if (
-            (self.service is not None) != (self.operation == "propose-start")
-            or (self.start_job_id is not None) != (self.operation in ("propose-stop", "propose-restart"))
+            (self.service is not None) != (self.operation in ("propose-start", "propose-pull"))
+            or (self.start_job_id is not None) != (self.operation in ("propose-stop", "propose-restart", "propose-remove"))
             or (self.approval_id is not None) != targeted
             or (self.digest is not None) != targeted
+            or (self.project_workflow and self.operation != "apply")
         ):
             raise ValueError("Service operation has an invalid target.")
         return self
@@ -63,11 +68,14 @@ class ServiceCommandSuccess(_Fact):
     ok: Literal[True] = True
     data: ServiceReview | ServiceWorkResult
     error: None = None
+    readiness: Literal["ready", "unconfirmed"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ServiceReviewJournal(ServiceJournal, Protocol):
     def service_stop_manifest(
-        self, project: Project, job_id: UUID, *, deadline: float, restart: bool = False
+        self, project: Project, job_id: UUID, *, deadline: float, restart: bool = False, remove: bool = False
     ) -> ExistingServiceAction: ...
 
 
@@ -88,12 +96,16 @@ class ServiceCommands:
     def __init__(
         self, journal: ServiceReviewJournal, backend: ServiceBackend,
         worker: ServiceWorker, start: ServiceStart, owner: UUID,
+        *, pull_registry_digest: str | None = None,
+        readiness: Callable[[HealthRelayEndpoint, float], bool] | None = None,
     ) -> None:
         self._journal = journal
         self._backend = backend
         self._worker = worker
         self._start = start
+        self._pull_registry_digest = pull_registry_digest
         self._owner = owner
+        self._readiness = readiness
 
     def execute(
         self, project: Project, request_id: UUID, command: ServiceCommand, deadline: float
@@ -109,12 +121,23 @@ class ServiceCommands:
                 ServiceWork(
                     request_id=request_id, project_id=project.project_id, canonical_root=project.root,
                     approval_id=command.approval_id, reviewed_digest=command.digest,
+                    project_workflow=command.project_workflow,
                 ),
                 deadline,
             )
             if result.outcome == "refused":
                 return service_failure("service_conflict")
-            return ServiceCommandSuccess(data=result)
+            readiness: Literal["ready", "unconfirmed"] | None = None
+            if command.project_workflow and result.outcome == "running":
+                readiness = "unconfirmed"
+                relay = result.health_relay
+                if self._readiness is not None and relay is not None and relay.owner_instance_id == self._owner:
+                    try:
+                        if time.monotonic() < deadline and self._readiness(relay, deadline):
+                            readiness = "ready"
+                    except OSError:
+                        pass  # Readiness failure must not hide the confirmed start.
+            return ServiceCommandSuccess(data=result, readiness=readiness)
 
         def authority(
             operation: Literal["show", "propose", "approve"],
@@ -136,11 +159,20 @@ class ServiceCommands:
                 if command.service != target.service:
                     return service_failure()
                 action = self._start
-            elif command.operation in ("propose-stop", "propose-restart"):
+            elif command.operation == "propose-pull":
+                if command.service != target.service or self._pull_registry_digest is None:
+                    return service_failure()
+                action = ServiceImagePull(
+                    target=target, registry_digest=self._pull_registry_digest,
+                    image_id=self._start.image_id, platform=self._start.platform,
+                    configuration_digest=self._start.configuration_digest,
+                )
+            elif command.operation in ("propose-stop", "propose-restart", "propose-remove"):
                 assert command.start_job_id is not None
                 action = self._journal.service_stop_manifest(
                     project, command.start_job_id, deadline=deadline,
                     restart=command.operation == "propose-restart",
+                    remove=command.operation == "propose-remove",
                 )
             else:
                 existing = authority("show")

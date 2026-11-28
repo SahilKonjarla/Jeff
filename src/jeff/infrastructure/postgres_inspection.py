@@ -34,7 +34,7 @@ def lookup_proposal(connection: Connection, scope: ProposalRequestScope) -> Auth
     ).fetchone()
     if row is None:
         return None
-    if isinstance(row[0], dict) and row[0].get("kind") == "compose_service_v1":
+    if isinstance(row[0], dict) and row[0].get("kind") is not None:
         raise ReviewFault("execution_conflict")
     record = AuthorityRecord.model_validate(row[0])
     expected = AuthorityOperation(

@@ -1,11 +1,13 @@
 """Ownership-only cleanup with one-shot mutations and confirmed-absence reconciliation."""
 
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from jeff.application.execution import (
     CancellableDockerBackend,
     DockerBackendFault,
+    DockerLifecycleBackend,
     GuardedDockerBackend,
     GuardedExecutionManifest,
 )
@@ -15,6 +17,42 @@ from .session import _Session
 
 if TYPE_CHECKING:
     from .controller import DockerJobController
+
+
+def _stop_remove_exact_pty(
+    backend: DockerLifecycleBackend, *, endpoint: str, container_id: str, deadline: float,
+    inspect_owned: Callable[[], dict[str, object]],
+    check_engine: Callable[[], None],
+    record_stop_intent: Callable[[], None],
+    record_cancelled: Callable[[], None],
+) -> bool:
+    """One worker-owned attempt, after sealing the original PTY input lane.
+
+    Only the launcher may supply these callbacks. `inspect_owned` must check the
+    original handle, birth and labels; `check_engine` must also check the deadline.
+    No discovery, adoption, forced removal, or replay after an ambiguous mutation.
+    """
+    try:
+        state = _mapping(inspect_owned().get("State"))
+        if state.get("Running") is not True or state.get("Status") != "running":
+            return False  # A pre-existing exit is not cancellation evidence.
+        record_stop_intent()
+        state = _mapping(inspect_owned().get("State"))
+        if state.get("Running") is not True or state.get("Status") != "running":
+            return False
+        backend.stop(endpoint, container_id, deadline=deadline)
+        state = _mapping(inspect_owned().get("State"))
+        if state.get("Running") is not False or state.get("Status") != "exited":
+            return False
+        backend.remove(endpoint, container_id, deadline=deadline)
+        check_engine()
+        if not backend.absent(endpoint, container_id, deadline=deadline):
+            return False
+        check_engine()
+        record_cancelled()
+        return True
+    except Exception:
+        return False
 
 
 def _cleanup(

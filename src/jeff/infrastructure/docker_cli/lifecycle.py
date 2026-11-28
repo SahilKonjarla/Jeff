@@ -8,7 +8,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from jeff.application.execution import (
     DockerBackendFault,
@@ -22,6 +22,13 @@ from jeff.application.execution import (
 from .guarded import GuardAttachment
 from .metadata import _Engine, _json
 from .transport import _DockerCLI
+
+
+if TYPE_CHECKING:
+    from jeff.application.execution import GuardedExecutionManifest
+    from jeff.application.execution.docker_target import VerifiedDockerTarget
+    from jeff.application.execution.prepared_inputs import PreparedInputBinding
+    from jeff.application.execution.pty_authority import PtyAuthorityResult
 
 
 class DockerLifecycleCLI(_DockerCLI):
@@ -62,6 +69,37 @@ class DockerLifecycleCLI(_DockerCLI):
         del self._guarded[id(handle)]
         return True
 
+    def start_pty_attachment(
+        self, endpoint: str, container_id: str, *, deadline: float,
+        retain: Callable[[subprocess.Popen[bytes]], None],
+    ) -> None:
+        """Start the original owned container on three pipes; never request a Docker TTY.
+
+        The private worker supplies authority and exact configuration checks. Keep
+        the original process before post-dispatch verification, even on failure.
+        """
+        identifier = self._id(container_id)
+        self.check()
+        socket_identity = self._socket(endpoint)
+        if not math.isfinite(deadline) or time.monotonic() >= deadline:
+            raise DockerBackendFault("docker_timeout")
+        process = subprocess.Popen(
+            [str(self.binary), "--config", str(self.config), "--host", endpoint,
+             "container", "start", "--attach", "--interactive", "--", identifier],
+            cwd=self.config, env=self._environment(), close_fds=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        retain(process)
+        self.check()
+        if self._socket(endpoint) != socket_identity:
+            raise DockerBackendFault("docker_target_mismatch")
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is None:
+                raise DockerBackendFault("docker_ownership_unconfirmed")
+            os.set_blocking(stream.fileno(), False)
+        if time.monotonic() >= deadline:
+            raise DockerBackendFault("docker_timeout")
+
     @staticmethod
     def _id(container_id: str) -> str:
         if re.fullmatch(r"[0-9a-f]{64}", container_id) is None:
@@ -78,6 +116,22 @@ class DockerLifecycleCLI(_DockerCLI):
 
         if intent.target.binary != self.identity:
             raise DockerBackendFault("docker_target_mismatch")
+        return self._create_exact(create_arguments(intent), endpoint=intent.target.endpoint, deadline=deadline)
+
+    def create_pty(
+        self, claim: "PtyAuthorityResult", job: "GuardedExecutionManifest",
+        target: "VerifiedDockerTarget", inputs: "PreparedInputBinding", review: Path,
+        labels: dict[str, str], *, deadline: float,
+    ) -> str:
+        """Private fixed Create operation; staging and launch intent belong to the worker."""
+        from jeff.infrastructure.runtime_execution.arguments import pty_create_arguments
+
+        if target.binary != self.identity:
+            raise DockerBackendFault("docker_target_mismatch")
+        args = pty_create_arguments(claim, job, target, inputs, review, labels, deadline=deadline)
+        return self._create_exact(args, endpoint=target.endpoint, deadline=deadline)
+
+    def _create_exact(self, args: tuple[str, ...], *, endpoint: str, deadline: float) -> str:
         observed: str | None = None
 
         def capture_id(reply: bytes) -> None:
@@ -89,8 +143,8 @@ class DockerLifecycleCLI(_DockerCLI):
 
         try:
             self._control(
-                create_arguments(intent),
-                endpoint=intent.target.endpoint,
+                args,
+                endpoint=endpoint,
                 deadline=deadline,
                 observe_reply=capture_id,
             )

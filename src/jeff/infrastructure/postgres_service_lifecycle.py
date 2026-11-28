@@ -10,7 +10,9 @@ from jeff.application.compose_lifecycle import (
     ServiceAuthorityRecord,
     ServiceAuthorityResult,
     ServiceEvent,
+    ServiceImagePull,
     ExistingServiceAction,
+    ServiceRemove,
     ServiceRestart,
     ServiceStart,
     ServiceStop,
@@ -31,11 +33,42 @@ SERVICE_DDL = (
     "claim_id uuid UNIQUE NOT NULL REFERENCES jeff_proof.authorities(claim_id), "
     "start_job_id uuid UNIQUE REFERENCES jeff_proof.service_attempts(job_id), "
     "attempt jsonb NOT NULL, phase text NOT NULL "
-    "CHECK (phase IN ('intent','created','running','stopped','unknown')))",
+    "CONSTRAINT service_attempts_phase_check_v3 "
+    "CHECK (phase IN ('intent','created','running','stopped','removed','container_removed','acquired','unknown')))",
     "CREATE TABLE jeff_proof.service_events (job_id uuid NOT NULL "
     "REFERENCES jeff_proof.service_attempts(job_id), ordinal smallint NOT NULL "
     "CHECK (ordinal BETWEEN 1 AND 3), event jsonb NOT NULL, PRIMARY KEY (job_id,ordinal))",
 )
+
+
+SERVICE_REMOVAL_DDL = (
+    "ALTER TABLE jeff_proof.service_attempts DROP CONSTRAINT service_attempts_phase_check, "
+    "ADD CONSTRAINT service_attempts_phase_check_v2 "
+    "CHECK (phase IN ('intent','created','running','stopped','removed','container_removed','unknown'))"
+)
+
+
+SERVICE_PULL_DDL = (
+    "ALTER TABLE jeff_proof.service_attempts DROP CONSTRAINT service_attempts_phase_check_v2, "
+    "ADD CONSTRAINT service_attempts_phase_check_v3 "
+    "CHECK (phase IN ('intent','created','running','stopped','removed','container_removed','acquired','unknown'))"
+)
+
+
+def require_pull_schema(connection: "Connection") -> None:
+    _require_phase_schema(connection, ("service_attempts_phase_check_v3",))
+
+
+def _require_removal_schema(connection: "Connection") -> None:
+    _require_phase_schema(connection, ("service_attempts_phase_check_v2", "service_attempts_phase_check_v3"))
+
+
+def _require_phase_schema(connection: "Connection", names: tuple[str, ...]) -> None:
+    if connection.execute(
+        "SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('jeff_proof.service_attempts') "
+        "AND conname::text=ANY(%s) AND convalidated", (list(names),),
+    ).fetchone() != (1,):
+        raise StorageFault("storage_unrecognized")
 
 
 def provision(storage: "PostgresStorage", *, deadline: float) -> None:
@@ -55,6 +88,8 @@ def authority(
             "AND to_regclass('jeff_proof.service_events') IS NOT NULL"
         ).fetchone() != (True,):
             raise StorageFault("storage_unrecognized")
+        if isinstance(operation.manifest, ServiceImagePull):
+            require_pull_schema(connection)
         result, fresh = decide(
             connection, operation, storage.instance_id, now,
             live_proposals={key for key, end in storage._proposal_deadlines.items() if mono < end},
@@ -81,7 +116,7 @@ def record(
                 and live.created_at_ms <= now < live.expires_at_ms
             ),
         )
-    if event.phase in ("running", "stopped", "unknown"):
+    if event.phase in ("running", "stopped", "removed", "container_removed", "acquired", "unknown"):
         storage._launch_claims.discard(attempt.claim_id)
 
 
@@ -109,7 +144,7 @@ def _history(connection: "Connection", job_id: UUID) -> tuple[ServiceEvent, ...]
 
 def stop_manifest(
     storage: "PostgresStorage", project: Project, job_id: UUID, *, deadline: float,
-    restart: bool = False,
+    restart: bool = False, remove: bool = False,
 ) -> ExistingServiceAction:
     with storage._transaction(deadline, write=False) as connection:
         if connection.execute(
@@ -135,6 +170,20 @@ def stop_manifest(
             target=target, start_job_id=job_id, start_manifest_digest=source.reviewed_digest,
             resources=history[-1].resources,
         )
+        if remove:
+            _require_removal_schema(connection)
+            stopped = connection.execute(
+                "SELECT job_id,attempt,phase FROM jeff_proof.service_attempts WHERE start_job_id=%s",
+                (job_id,),
+            ).fetchone()
+            if stopped is None or stopped[2] != "stopped":
+                raise ReviewFault("execution_conflict")
+            proposed_remove = ServiceRemove.model_validate(identity | {
+                "stop_job_id": stopped[0],
+                "stop_manifest_digest": ServiceAttempt.model_validate(stopped[1]).reviewed_digest,
+            })
+            validate_new_stop(connection, proposed_remove)
+            return proposed_remove
         proposed = (
             ServiceRestart.model_validate(identity | {"original": source.manifest})
             if restart else ServiceStop.model_validate(identity)
@@ -156,11 +205,33 @@ def validate_new_stop(connection: "Connection", stop: ExistingServiceAction) -> 
         record.claim_state != "finished"
         or start != _attempt(record)
         or not stop_matches_start(stop, start, _history(connection, start.job_id))
-        or connection.execute(
-            "SELECT 1 FROM jeff_proof.service_attempts WHERE start_job_id=%s",
-            (stop.start_job_id,),
-        ).fetchone() is not None
     ):
+        raise ReviewFault("execution_conflict")
+    reference = stop.start_job_id
+    if isinstance(stop, ServiceRemove):
+        _require_removal_schema(connection)
+        row = connection.execute(
+            "SELECT job_id,attempt,phase FROM jeff_proof.service_attempts WHERE start_job_id=%s",
+            (reference,),
+        ).fetchone()
+        if row is None or (row[0], row[2]) != (stop.stop_job_id, "stopped"):
+            raise ReviewFault("execution_conflict")
+        stopped = ServiceAttempt.model_validate(row[1])
+        confirmed = find_service_authority(connection, stopped.claim_id, by_claim=True)
+        history = _history(connection, stop.stop_job_id)
+        if (
+            stopped.job_id != stop.stop_job_id or stopped.manifest != stop.stop
+            or stopped.reviewed_digest != stop.stop_manifest_digest
+            or confirmed.claim_state != "finished" or _attempt(confirmed) != stopped
+            or history != (
+                ServiceEvent(phase="intent"), ServiceEvent(phase="stopped", resources=stop.resources)
+            )
+        ):
+            raise ReviewFault("execution_conflict")
+        reference = stop.stop_job_id
+    if connection.execute(
+        "SELECT 1 FROM jeff_proof.service_attempts WHERE start_job_id=%s", (reference,)
+    ).fetchone() is not None:
         raise ReviewFault("execution_conflict")
 
 
@@ -191,11 +262,16 @@ def append_service_event_transaction(
         if not allow_intent:
             raise ReviewFault("execution_expired")
         action = attempt.manifest
-        if not isinstance(action, ServiceStart):
+        if isinstance(action, ServiceImagePull):
+            require_pull_schema(connection)
+        elif not isinstance(action, ServiceStart):
             validate_new_stop(connection, action)
         # The unique reference reserves the terminal stop only. Restart provenance
         # remains in the immutable reviewed manifest and is verified above.
-        stop_source = action.start_job_id if isinstance(action, ServiceStop) else None
+        stop_source = (
+            action.stop_job_id if isinstance(action, ServiceRemove)
+            else action.start_job_id if isinstance(action, ServiceStop) else None
+        )
         connection.execute(
             "INSERT INTO jeff_proof.service_attempts VALUES (%s,%s,%s,%s::jsonb,%s)",
             (attempt.job_id, attempt.claim_id, stop_source,
@@ -210,9 +286,9 @@ def append_service_event_transaction(
         "INSERT INTO jeff_proof.service_events VALUES (%s,%s,%s::jsonb)",
         (attempt.job_id, len(updated), event.model_dump_json()),
     )
-    if event.phase in ("running", "stopped", "unknown"):
+    if event.phase in ("running", "stopped", "removed", "container_removed", "acquired", "unknown"):
         terminal = ServiceAuthorityRecord.model_validate(
             live.model_dump()
-            | {"claim_state": "unknown" if event.phase == "unknown" else "finished"}
+            | {"claim_state": "unknown" if event.phase in ("unknown", "container_removed") else "finished"}
         )
         save_authority(connection, terminal)

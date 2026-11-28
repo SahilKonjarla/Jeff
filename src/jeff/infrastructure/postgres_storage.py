@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from threading import Lock, get_ident
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID, uuid4
 
 from jeff.application.compose_lifecycle import (
@@ -53,6 +53,10 @@ from . import postgres_execution as execution
 from . import postgres_service_lifecycle as services
 from .postgres_results import RESULT_DDL, PostgresExecutionResults
 from .postgres_watches import WATCH_DDL, PostgresWatches
+
+
+if TYPE_CHECKING:
+    from jeff.application.execution.pty_authority import PtyAuthorityRecord, PtyAuthorityResult
 
 
 class Cursor(Protocol):
@@ -99,6 +103,9 @@ class PostgresStorage:
         self._writer_thread: int | None = None
         self._writer_mutex = Lock()
         self._launch_claims: set[UUID] = set()
+        self._pty_launch_claim: PtyAuthorityResult | None = None
+        self._pty_stop_claim: PtyAuthorityResult | None = None
+        self._pty_control_record: PtyAuthorityRecord | None = None
         self._proposal_deadlines: dict[UUID, float] = {}
         self.results = PostgresExecutionResults(
             self._operation, owner_instance_id, self._launch_claims
@@ -133,6 +140,8 @@ class PostgresStorage:
         finally:
             self._writer, self._writer_thread = None, None
             self._launch_claims.clear()
+            self._pty_launch_claim = self._pty_stop_claim = None
+            self._pty_control_record = None
             self._proposal_deadlines.clear()
             try:
                 if connection is not None:

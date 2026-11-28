@@ -3,13 +3,15 @@
 import hashlib
 import re
 from collections.abc import Callable
-from typing import cast
+from typing import Literal, cast
 from uuid import UUID
 
 from jeff.application.compose_lifecycle import (
     ResourceIdentity,
     ServiceAction,
     ServiceAttempt,
+    ServiceImagePull,
+    ServiceRemove,
     ServiceResources,
     ServiceRestart,
     ServiceStart,
@@ -88,6 +90,7 @@ class DockerFixtureService:
     def __init__(
         self, cli: _DockerCLI, target: ServiceTarget, source: bytes, *,
         configured_start: ServiceStart | None = None,
+        pull_registry_digest: str | None = None,
     ) -> None:
         if target.project != "sandbox-project" or target.service != "api" or not 0 < len(source) <= 8192:
             raise DockerBackendFault("docker_unsafe_configuration")
@@ -99,6 +102,7 @@ class DockerFixtureService:
             raise DockerBackendFault("docker_unsafe_configuration")
         self._cli, self._target = cli, target
         self._configured_start = configured_start
+        self._pull_registry_digest = pull_registry_digest
         self.configuration_digest = fingerprint(
             {"fixture": "m05_api_v1", "source_sha256": hashlib.sha256(source).hexdigest(),
              "docker_cli": cli.identity.model_dump(mode="json")}
@@ -110,7 +114,7 @@ class DockerFixtureService:
         ):
             raise DockerBackendFault("docker_unsafe_configuration")
 
-    def _query(self, manifest: ServiceAction, deadline: float) -> Query:
+    def _query(self, manifest: ServiceAction | ServiceImagePull, deadline: float) -> Query:
         if manifest.target != self._target:
             raise DockerBackendFault("docker_target_mismatch")
         endpoint = manifest.target.endpoint
@@ -151,10 +155,68 @@ class DockerFixtureService:
             )):
                 raise DockerBackendFault("docker_ownership_unconfirmed")
 
+    def _verify_pull(self, action: ServiceImagePull, *, declared_registry_digest: str | None) -> None:
+        start = self._configured_start
+        if (
+            start is None or action.target != start.target
+            or action.registry_digest != declared_registry_digest
+            or action.image_id != start.image_id or action.platform != start.platform
+            or action.configuration_digest != start.configuration_digest
+        ):
+            raise DockerBackendFault("docker_target_mismatch")
+
+    def pull(self, attempt: ServiceAttempt, *, deadline: float) -> Literal["acquired", "unknown"]:
+        action = attempt.manifest
+        if not isinstance(action, ServiceImagePull) or self._pull_registry_digest is None:
+            raise DockerBackendFault("docker_authority_required")
+        return self.acquire_image(
+            action, reviewed_digest=attempt.reviewed_digest,
+            declared_registry_digest=self._pull_registry_digest, deadline=deadline,
+        )
+
+    def acquire_image(
+        self, action: ServiceImagePull, *, reviewed_digest: str,
+        declared_registry_digest: str, deadline: float,
+    ) -> Literal["acquired", "unknown"]:
+        """Adapter only: caller must first consume fresh authority and record intent."""
+        if action.digest != reviewed_digest:
+            raise DockerBackendFault("docker_target_mismatch")
+        self._verify_pull(action, declared_registry_digest=declared_registry_digest)
+        query = self._query(action, deadline)
+        try:
+            # Reconstruct argv from validated model fields, not from shell text.
+            query("image", "pull", "--platform", action.platform, "--", action.reference)
+            metadata = _row(query(
+                "image", "inspect", "--format",
+                '[{{json .Id}},{{json .Os}},{{json .Architecture}},'
+                '{{json (index .Config "Volumes")}},{{json .RepoDigests}}]',
+                "--", action.reference,
+            ), 5)
+        except DockerBackendFault:
+            return "unknown"
+        accepted_refs = {f"{repo}@{action.registry_digest}" for repo in (
+            action.repository, "library/python", "python",
+        )}
+        refs = metadata[4]
+        if (
+            metadata[:3] != [action.image_id, *action.platform.split("/")]
+            or metadata[3] not in (None, {})
+            or not isinstance(refs, list)
+            or not any(isinstance(ref, str) and ref in accepted_refs for ref in refs)
+        ):
+            return "unknown"
+        return "acquired"
+
     def verify(self, manifest: ServiceAction, *, deadline: float) -> str:
+        if isinstance(manifest, ServiceImagePull):
+            self._verify_pull(manifest, declared_registry_digest=self._pull_registry_digest)
+            self._query(manifest, deadline)
+            return manifest.digest
         query = self._query(manifest, deadline)
         if isinstance(manifest, ServiceStart):
             self._verify_start(manifest, query, check_names=True)
+        elif isinstance(manifest, ServiceRemove):
+            self._verify_resources(query, manifest.stop, manifest.resources, "exited")
         else:
             self._verify_resources(query, manifest, manifest.resources, "running")
         return manifest.digest
@@ -222,6 +284,45 @@ class DockerFixtureService:
         query("container", "stop", "--time", "3", "--", stop.resources.container.id)
         self._verify_resources(query, stop, stop.resources, "exited")
         return stop.resources
+
+    def remove(
+        self, attempt: ServiceAttempt, *, deadline: float
+    ) -> Literal["removed", "container_removed", "unknown"]:
+        action = attempt.manifest
+        if not isinstance(action, ServiceRemove) or not attempt.matches_review():
+            raise DockerBackendFault("docker_authority_required")
+        return self.remove_confirmed_stopped(action.stop, deadline=deadline)
+
+    def remove_confirmed_stopped(
+        self, stop: ServiceStop, *, deadline: float
+    ) -> Literal["removed", "container_removed", "unknown"]:
+        """Adapter only: caller must separately authorize removal and confirm the stop journal.
+
+        A stop manifest identifies resources; it is not removal authority. After
+        dispatch, report only confirmed absences and never retry either mutation.
+        """
+        query = self._query(stop, deadline)
+        resources = stop.resources
+        self._verify_resources(query, stop, resources, "exited")
+        cid, nid = resources.container.id, resources.network.id
+        try:
+            query("container", "rm", "--", cid)
+            if query(
+                "container", "ls", "--all", "--no-trunc", "--quiet", "--filter", f"id={cid}"
+            ).strip():
+                return "unknown"
+        except DockerBackendFault:
+            return "unknown"
+        try:
+            network = self._network(query, nid, stop.start_job_id, stop.start_manifest_digest, (None,))
+            if network != resources.network:
+                return "container_removed"
+            query("network", "rm", "--", nid)
+            if query("network", "ls", "--no-trunc", "--quiet", "--filter", f"id={nid}").strip():
+                return "container_removed"
+        except DockerBackendFault:
+            return "container_removed"
+        return "removed"
 
     @staticmethod
     def _network(

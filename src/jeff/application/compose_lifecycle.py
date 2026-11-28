@@ -20,7 +20,7 @@ from jeff.domain.execution import AuthorityState, fingerprint, public_text
 
 Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 ImageID = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
-Phase = Literal["intent", "created", "running", "stopped", "unknown"]
+Phase = Literal["intent", "created", "running", "stopped", "removed", "container_removed", "acquired", "unknown"]
 
 
 class _Fact(BaseModel):
@@ -80,6 +80,26 @@ class ServiceStart(_Fact):
         return fingerprint(self.model_dump(mode="json"))
 
 
+class ServiceImagePull(_Fact):
+    """Review facts for acquiring only the configured fixture image."""
+
+    action: Literal["pull"] = "pull"
+    target: ServiceTarget
+    repository: Literal["docker.io/library/python"] = "docker.io/library/python"
+    registry_digest: ImageID
+    image_id: ImageID
+    platform: Literal["linux/arm64", "linux/amd64"]
+    configuration_digest: Digest
+
+    @property
+    def reference(self) -> str:
+        return f"{self.repository}@{self.registry_digest}"
+
+    @property
+    def digest(self) -> str:
+        return fingerprint(self.model_dump(mode="json"))
+
+
 class ServiceLifecycleSettings(_Fact):
     """Private opt-in for one reviewed synthetic fixture; not a launch grant."""
 
@@ -87,6 +107,7 @@ class ServiceLifecycleSettings(_Fact):
     binary: DockerCLIIdentity
     config: Path
     home: Path
+    pull_registry_digest: ImageID | None = None
     fixture_source: str = Field(min_length=1, max_length=8192, repr=False)
 
     @field_validator("config", "home")
@@ -139,8 +160,21 @@ class ServiceRestart(_ExistingService):
         return self
 
 
-ExistingServiceAction = ServiceStop | ServiceRestart
-ServiceAction = Annotated[ServiceStart | ServiceStop | ServiceRestart, Field(discriminator="action")]
+class ServiceRemove(_ExistingService):
+    action: Literal["remove"] = "remove"
+    stop_job_id: UUID
+    stop_manifest_digest: Digest
+
+    @property
+    def stop(self) -> ServiceStop:
+        return ServiceStop(
+            target=self.target, start_job_id=self.start_job_id,
+            start_manifest_digest=self.start_manifest_digest, resources=self.resources,
+        )
+
+
+ExistingServiceAction = ServiceStop | ServiceRestart | ServiceRemove
+ServiceAction = Annotated[ServiceStart | ExistingServiceAction | ServiceImagePull, Field(discriminator="action")]
 
 
 class ServiceAuthorityOperation(_Fact):
@@ -237,7 +271,10 @@ class ServiceAttempt(_Fact):
 
     @property
     def relay_job_id(self) -> UUID:
-        return self.job_id if isinstance(self.manifest, ServiceStart) else self.manifest.start_job_id
+        return (
+            self.job_id if isinstance(self.manifest, (ServiceStart, ServiceImagePull))
+            else self.manifest.start_job_id
+        )
 
 
 class ServiceEvent(_Fact):
@@ -253,7 +290,7 @@ def append_service_event(
         raise ValueError("Service attempt does not match its review or is already complete.")
     previous: Phase | None = None
     manifest = attempt.manifest
-    resources = None if isinstance(manifest, ServiceStart) else manifest.resources
+    resources = None if isinstance(manifest, (ServiceStart, ServiceImagePull)) else manifest.resources
     for observation in (*history, event):
         phase = observation.phase
         if previous is None:
@@ -261,9 +298,13 @@ def append_service_event(
         elif previous == "intent":
             next_phase: Phase = (
                 "created" if isinstance(manifest, ServiceStart)
-                else "running" if isinstance(manifest, ServiceRestart) else "stopped"
+                else "running" if isinstance(manifest, ServiceRestart)
+                else "acquired" if isinstance(manifest, ServiceImagePull) else "stopped"
             )
-            allowed = (next_phase, "unknown")
+            allowed = (
+                ("removed", "container_removed", "unknown") if isinstance(manifest, ServiceRemove)
+                else (next_phase, "unknown")
+            )
         elif previous == "created" and isinstance(manifest, ServiceStart):
             allowed = ("running", "unknown")
         else:
@@ -274,7 +315,7 @@ def append_service_event(
             if observation.resources is None:
                 raise ValueError("Creation requires exact observed resource identities.")
             resources = observation.resources
-        elif phase in ("running", "stopped"):
+        elif phase in ("running", "stopped", "removed", "container_removed"):
             if resources is None or observation.resources != resources:
                 raise ValueError("Completion must corroborate the exact resource identities.")
         elif observation.resources is not None:

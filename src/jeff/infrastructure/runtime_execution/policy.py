@@ -1,5 +1,6 @@
 """Exact container configuration predicates and bounded refusal diagnostics."""
 
+from collections.abc import Callable, Mapping
 from typing import cast
 
 from jeff.application.execution import (
@@ -16,6 +17,28 @@ def _mapping(value: object) -> dict[str, object]:
     if not isinstance(value, dict) or not all(isinstance(k, str) for k in value):
         raise DockerBackendFault("docker_policy_mismatch")
     return cast(dict[str, object], value)
+
+
+def inspect_exact_owned(
+    container_id: str, created_at: str | None, labels: Mapping[str, str], *,
+    check_engine: Callable[[], None], inspect: Callable[[], dict[str, object]],
+) -> dict[str, object]:
+    """Verify observations for a caller that already holds original ownership.
+
+    This does not mint a handle or turn stored IDs and labels into authority.
+    """
+    check_engine()
+    raw = inspect()
+    check_engine()
+    actual_labels = _mapping(_mapping(raw.get("Config")).get("Labels"))
+    if (
+        raw.get("Id") != container_id
+        or any(actual_labels.get(key) != value for key, value in labels.items())
+        or not isinstance(raw.get("Created"), str)
+        or (created_at is not None and raw.get("Created") != created_at)
+    ):
+        raise DockerBackendFault("docker_ownership_unconfirmed")
+    return raw
 
 
 def _policy_fault(check_id: str, present: bool, type_ok: bool) -> DockerBackendFault:

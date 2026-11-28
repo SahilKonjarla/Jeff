@@ -42,11 +42,19 @@ class _Database:
         self.events: dict[object, list[tuple[object, ...]]] = {}
         self.fail_terminal = False
         self.schema_ready = True
+        self.removal_schema_ready = True
 
     def execute(self, sql: str, params: tuple[object, ...] = ()) -> _Rows:
         result: tuple[object, ...] | None = None
         if sql.startswith("SELECT to_regclass("):
             result = (self.schema_ready,)
+        elif sql.startswith("SELECT 1 FROM pg_constraint"):
+            result = (1,) if self.removal_schema_ready else None
+        elif sql.startswith("SELECT job_id,attempt,phase"):
+            result = next(
+                ((job, row[2], row[3]) for job, row in self.attempts.items() if row[1] == params[0]),
+                None,
+            )
         elif sql.startswith("SELECT 1 FROM jeff_proof.projects"):
             result = (1,)
         elif sql.startswith("SELECT digest, approval_id"):

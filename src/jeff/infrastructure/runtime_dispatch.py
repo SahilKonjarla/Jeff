@@ -41,6 +41,8 @@ from jeff.application.execution import (
 from jeff.application.projects import Failure
 from jeff.application.runtime import DEFAULT_RUNTIME_LIMITS, ControlFault
 
+from .runtime_pty_reservation import OwnedPtyLifetime, PtyReservation
+
 Call = (
     ProjectCall
     | ReceiptQuery
@@ -111,7 +113,9 @@ class RuntimeDispatcher:
         if fresh_factory is None:
             self.initialization.set_result(None)
         self._execution_reserved = False
-        self._queue: queue.Queue[_Work] = queue.Queue(DEFAULT_RUNTIME_LIMITS.pending_requests)
+        self._queue: queue.Queue[_Work | PtyReservation] = queue.Queue(DEFAULT_RUNTIME_LIMITS.pending_requests)
+        self._pty: PtyReservation | None = None
+        self._pty_uncertain = False
         self._closing = threading.Event()
         self._draining = False
         self._outstanding_actions = 0
@@ -183,7 +187,7 @@ class RuntimeDispatcher:
                     raise ControlFault("runtime_capability_unavailable")
                 if isinstance(call, ExecutionStartCall) and self.starter is None:
                     raise ControlFault("runtime_capability_unavailable")
-                if self._execution_reserved:
+                if self._execution_reserved or self._pty_uncertain:
                     raise ControlFault("runtime_busy")
             try:
                 self._queue.put_nowait(_Work(call, deadline, result))
@@ -196,10 +200,37 @@ class RuntimeDispatcher:
         return result
 
     @property
+    def live_pty(self) -> PtyReservation | None:
+        with self._mutex:
+            return self._pty
+
+    def reserve_pty(
+        self, open_session: Callable[[float], OwnedPtyLifetime], *, deadline: float,
+    ) -> PtyReservation:
+        """Reserve the same execution slot used by ordinary reviewed starts."""
+        with self._mutex:
+            if (
+                not self._ready or not self.initialization.done() or self.initialization.exception() is not None
+                or self._closing.is_set() or self._draining or self._execution_reserved
+                or self._pty_uncertain or time.monotonic() >= deadline
+            ):
+                raise ControlFault("runtime_busy")
+            reservation = PtyReservation(open_session, deadline)
+            try:
+                self._queue.put_nowait(reservation)
+            except queue.Full:
+                raise ControlFault("runtime_busy") from None
+            self._pty = reservation
+            self._execution_reserved = True
+            self._outstanding_actions += 1
+            return reservation
+
+    @property
     def shutdown_confirmed(self) -> bool:
         with self._mutex:
             fresh = self.fresh
-        return not isinstance(fresh, FreshExecutionControl) or fresh.shutdown_confirmed
+            pty_confirmed = self._pty is None and not self._pty_uncertain
+        return pty_confirmed and (not isinstance(fresh, FreshExecutionControl) or fresh.shutdown_confirmed)
 
     @property
     def cancellation_available(self) -> bool:
@@ -225,6 +256,8 @@ class RuntimeDispatcher:
         with self._mutex:
             self._draining = True
             fresh = self.fresh
+            if self._pty is not None:
+                self._pty.seal(deadline if deadline is not None else time.monotonic() + 5)
         if deadline is not None and isinstance(fresh, FreshExecutionControl):
             fresh.begin_shutdown(deadline)
 
@@ -233,6 +266,8 @@ class RuntimeDispatcher:
         with self._mutex:
             self._draining = True
             self._closing.set()
+            if self._pty is not None:
+                self._pty.seal(time.monotonic() + 5)
             self._ready = False
             if not self._threads and not self.initialization.done():
                 self.initialization.set_exception(ControlFault("runtime_start_failed"))
@@ -376,6 +411,18 @@ class RuntimeDispatcher:
             try:
                 work = self._queue.get(timeout=0.05)
             except queue.Empty:
+                continue
+            if isinstance(work, PtyReservation):
+                confirmed = False
+                try:
+                    confirmed = work.run()
+                finally:
+                    with self._mutex:
+                        self._pty_uncertain = not confirmed
+                        self._pty = None
+                        self._execution_reserved = False
+                        self._outstanding_actions -= 1
+                    self._queue.task_done()
                 continue
             try:
                 if not work.result.set_running_or_notify_cancel():

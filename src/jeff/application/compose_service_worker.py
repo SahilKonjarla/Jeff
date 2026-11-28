@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal, Protocol, Self
 from uuid import UUID
 
-from pydantic import Field, StrictInt, model_validator
+from pydantic import Field, StrictBool, StrictInt, model_validator
 
 from jeff.application.compose_lifecycle import (
     Digest,
@@ -14,6 +14,8 @@ from jeff.application.compose_lifecycle import (
     ServiceAuthorityOperation,
     ServiceAuthorityResult,
     ServiceEvent,
+    ServiceImagePull,
+    ServiceRemove,
     ServiceResources,
     ServiceRestart,
     ServiceStart,
@@ -29,6 +31,7 @@ class ServiceWork(_Fact):
     canonical_root: Path
     approval_id: UUID
     reviewed_digest: Digest
+    project_workflow: StrictBool = False
 
 
 class HealthRelayEndpoint(_Fact):
@@ -40,9 +43,13 @@ class HealthRelayEndpoint(_Fact):
     path: Literal["/health"] = "/health"
 
 
+RemovalOutcome = Literal["removed", "container_removed", "unknown"]
+ServiceOutcome = Literal["refused", "running", "stopped", "acquired"] | RemovalOutcome
+
+
 class ServiceWorkResult(_Fact):
     request_id: UUID
-    outcome: Literal["refused", "running", "stopped", "unknown"]
+    outcome: ServiceOutcome
     # An acknowledged unknown is distinct from an unconfirmed journal write.
     terminal_recorded: bool = False
     health_relay: HealthRelayEndpoint | None = None
@@ -95,6 +102,10 @@ class ServiceBackend(Protocol):
         """Restart only the running original container; verify it running afterward."""
         ...
 
+    def pull(self, attempt: ServiceAttempt, *, deadline: float) -> Literal["acquired", "unknown"]: ...
+
+    def remove(self, attempt: ServiceAttempt, *, deadline: float) -> RemovalOutcome: ...
+
     def stop(self, attempt: ServiceAttempt, *, deadline: float) -> ServiceResources:
         """Stop only the verified original container, confirming stopped without removal."""
         ...
@@ -110,7 +121,7 @@ class ServiceWorker:
 
     def execute(self, call: ServiceWork, deadline: float) -> ServiceWorkResult:
         def reply(
-            outcome: Literal["refused", "running", "stopped", "unknown"],
+            outcome: ServiceOutcome,
             *, recorded: bool = False, relay: HealthRelayEndpoint | None = None,
         ) -> ServiceWorkResult:
             return ServiceWorkResult(
@@ -132,7 +143,8 @@ class ServiceWorker:
         try:
             reviewed = self._journal.service_authority(operation("show"), deadline=deadline).record
             if (
-                reviewed.state != AuthorityState.APPROVED
+                (call.project_workflow and reviewed.manifest.action not in ("start", "stop", "remove"))
+                or reviewed.state != AuthorityState.APPROVED
                 or reviewed.owner_instance_id != self._owner
                 or reviewed.approval_id != call.approval_id
                 or (reviewed.project_id, reviewed.canonical_root)
@@ -180,7 +192,16 @@ class ServiceWorker:
             return reply("unknown", recorded=True)
 
         manifest = attempt.manifest
-        if isinstance(manifest, ServiceStart):
+        resources: ServiceResources | None
+        terminal: Literal["running", "stopped", "removed", "container_removed", "acquired"]
+        if isinstance(manifest, ServiceImagePull):
+            try:
+                if time.monotonic() >= deadline or self._backend.pull(attempt, deadline=deadline) != "acquired":
+                    return uncertain()
+            except Exception:
+                return uncertain()
+            terminal, resources = "acquired", None
+        elif isinstance(manifest, ServiceStart):
             try:
                 if time.monotonic() >= deadline:
                     return uncertain()
@@ -199,7 +220,7 @@ class ServiceWorker:
                 resources = self._backend.start(attempt, created, deadline=deadline)
             except Exception:
                 return uncertain()
-            terminal: Literal["running", "stopped"] = "running"
+            terminal = "running"
         elif isinstance(manifest, (ServiceStop, ServiceRestart)):
             try:
                 if time.monotonic() >= deadline:
@@ -216,6 +237,16 @@ class ServiceWorker:
             except Exception:
                 return uncertain()
             terminal = "running" if isinstance(manifest, ServiceRestart) else "stopped"
+        elif isinstance(manifest, ServiceRemove):
+            try:
+                if time.monotonic() >= deadline:
+                    return uncertain()
+                removed = self._backend.remove(attempt, deadline=deadline)
+            except Exception:
+                return uncertain()
+            if removed == "unknown":
+                return uncertain()
+            terminal, resources = removed, manifest.resources
         else:
             return uncertain()
         try:
@@ -223,9 +254,12 @@ class ServiceWorker:
                 attempt, ServiceEvent(phase=terminal, resources=resources), deadline=deadline
             )
         except Exception:
-            return reply("unknown")
+            return reply("container_removed" if terminal == "container_removed" else "unknown")
         relay = None
-        if terminal == "running" and self._relays is not None and time.monotonic() < deadline:
+        if (
+            terminal == "running" and resources is not None
+            and self._relays is not None and time.monotonic() < deadline
+        ):
             try:
                 candidate = self._relays.open(attempt, resources, deadline=deadline)
                 if candidate.owner_instance_id == self._owner:

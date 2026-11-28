@@ -17,10 +17,15 @@ from jeff.application.dispatch import (
     ReceiptReply,
     ReceiptRequest,
 )
+from concurrent.futures import Future
+
 from jeff.application.execution import ExecutionCancelReply, ExecutionReply, FreshExecutionReply
 from jeff.application.runtime import DEFAULT_RUNTIME_LIMITS, ControlFault, RuntimeIdentityData
 from jeff.application.storage import StorageReadiness
+from jeff.application.execution.pty_authority import PtyAuthorityOperation, PtyAuthorityResult
 from jeff.infrastructure.runtime_dispatch import RuntimeDispatcher
+from jeff.infrastructure.runtime_execution.pty_launch import PtyLaunchCall
+from jeff.infrastructure.runtime_pty_reservation import PtyReservation
 from jeff.infrastructure.runtime_events import RuntimeEvents
 from jeff.infrastructure.runtime_state import Ownership, _EndpointReceipt
 
@@ -49,6 +54,8 @@ class ControlServer:
         self._on_stop = on_stop
         self._clock = monotonic
         self.dispatcher: RuntimeDispatcher | None = None
+        self.pty_start: Callable[[PtyLaunchCall, float], PtyReservation] | None = None
+        self.pty_review: Callable[[PtyAuthorityOperation, float], Future[PtyAuthorityResult]] | None = None
         self.events: RuntimeEvents | None = None
         self._stop_deadline: float | None = None
         self._project_connections = 0

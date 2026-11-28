@@ -72,10 +72,15 @@ def compose_service_lifecycle(
             settings.start.target,
             settings.fixture_source.encode("utf-8"),
             configured_start=settings.start,
+            pull_registry_digest=settings.pull_registry_digest,
         )
     except (OSError, UnicodeError):
         raise DockerBackendFault("docker_unsafe_configuration") from None
     relays = LoopbackServiceRelays(owner, probe)
     worker = ServiceWorker(journal, backend, owner, relays=relays)
-    commands = ServiceCommands(journal, backend, worker, settings.start, owner)
+    commands = ServiceCommands(
+        journal, backend, worker, settings.start, owner,
+        pull_registry_digest=settings.pull_registry_digest,
+        readiness=relays.check_readiness,
+    )
     return ComposedServiceLifecycle(worker, relays, commands)

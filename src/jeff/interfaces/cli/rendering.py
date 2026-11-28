@@ -138,11 +138,19 @@ def render(
             typer.echo(review.manifest.model_dump_json(indent=2))
         else:
             typer.echo(f"Service outcome: {review.outcome}")
+            if result.readiness == "ready":
+                typer.echo("Readiness: ready")
+            elif result.readiness == "unconfirmed":
+                typer.echo("Readiness unconfirmed; service was left running.", err=True)
             if review.health_relay is not None:
                 relay = review.health_relay
                 typer.echo(f"Health relay: http://{relay.host}:{relay.port}{relay.path}")
-            if review.outcome == "unknown":
-                typer.echo(f"Outcome unknown; do not replay. Request: {review.request_id}", err=True)
+            if review.outcome in ("unknown", "container_removed"):
+                message = (
+                    "Network removal unconfirmed" if review.outcome == "container_removed"
+                    else "Outcome unknown"
+                )
+                typer.echo(f"{message}; do not replay. Request: {review.request_id}", err=True)
     elif isinstance(result, ComposeStatusSuccess):
         health = result.data.health
         states = (
@@ -206,7 +214,10 @@ def render(
     if not result.ok or (
         isinstance(result, ServiceCommandSuccess)
         and not isinstance(result.data, ServiceReview)
-        and result.data.outcome == "unknown"
+        and (
+            result.data.outcome in ("unknown", "container_removed")
+            or result.readiness == "unconfirmed"
+        )
     ):
         raise typer.Exit(code=1)
 
