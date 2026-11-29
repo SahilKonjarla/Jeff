@@ -4,7 +4,8 @@ import asyncio
 import hmac
 import socket
 import time
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypedDict, cast
+from uuid import UUID
 
 from jeff.application.dispatch import (
     PROJECT_OPERATIONS,
@@ -44,6 +45,12 @@ from .pty_session import (
     PtyStartRequest,
 )
 from .requests import RpcRequest
+
+
+class _PtyStartFacts(TypedDict):
+    instance_id: UUID
+    request_id: UUID
+
 
 if TYPE_CHECKING:
     from .server import ControlServer
@@ -149,7 +156,7 @@ async def _handle(
             return
         if isinstance(request, PtyStartRequest):
             identity = self.identity.instance_id
-            facts = {"instance_id": identity, "request_id": request.call.request_id}
+            facts = _PtyStartFacts(instance_id=identity, request_id=request.call.request_id)
             start = self.pty_start
             deadline = began + request.remaining_ms / 1000
             reservation = None

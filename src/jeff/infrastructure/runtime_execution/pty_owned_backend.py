@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from threading import get_ident
-from typing import BinaryIO, Literal, Protocol
+from typing import BinaryIO, Literal, Protocol, cast
 from uuid import uuid4
 
 from jeff.application.execution import DockerBackendFault, DockerLifecycleBackend
@@ -56,7 +56,9 @@ class _Capture:
         if self.process is not None:
             raise DockerBackendFault("docker_ownership_unconfirmed")
         self.process = process
-        self.stdin, self.stdout, self.stderr = process.stdin, process.stdout, process.stderr
+        self.stdin = cast(BinaryIO | None, process.stdin)
+        self.stdout = cast(BinaryIO | None, process.stdout)
+        self.stderr = cast(BinaryIO | None, process.stderr)
 
 
 class VerifiedPtyTransport(Protocol):

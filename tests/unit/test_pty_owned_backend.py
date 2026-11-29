@@ -2,15 +2,22 @@
 
 import io
 import json
+import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from uuid import uuid4
 
 import pytest
 from test_guard_execution import guarded as _guarded_fixture
 
-from jeff.application.execution import DockerBackendFault, GuardedExecutionManifest
+from jeff.application.execution import (
+    DockerBackendFault,
+    DockerLifecycleBackend,
+    GuardedExecutionManifest,
+)
 from jeff.application.execution.docker_target import (
     DockerCLIIdentity,
     DockerTargetDeclaration,
@@ -20,6 +27,7 @@ from jeff.application.execution.prepared_inputs import PreparedInputBinding
 from jeff.application.execution.pty_authority import (
     PtyAuthorityRecord,
     PtyAuthorityResult,
+    PtyContainerBirth,
     PtyManifest,
 )
 from jeff.application.execution.pty_session import FIXTURE_ARGV, PtyGrant
@@ -27,7 +35,12 @@ from jeff.domain.execution import AuthorityState
 from jeff.infrastructure.docker_cli.lifecycle import DockerLifecycleCLI
 from jeff.infrastructure.runtime_execution.pty_admission import stage_pty_review
 from jeff.infrastructure.runtime_execution.pty_docker import PtyDockerTransport
-from jeff.infrastructure.runtime_execution.pty_owned_backend import PtyOwnedBackend
+from jeff.infrastructure.runtime_execution.pty_owned_backend import (
+    PtyControlJournal,
+    PtyOwnedBackend,
+    VerifiedPtyTransport,
+    _Capture,
+)
 
 guarded = _guarded_fixture
 
@@ -37,8 +50,11 @@ guarded = _guarded_fixture
     [None, "birth_ack", "birth_changed", "foreign_capture", "stop_ack", "exit", "wrong_exit"],
 )
 def test_original_birth_is_journalled_before_attach_and_used_at_stop(
-    guarded, fault, monkeypatch, tmp_path
-):
+    guarded: GuardedExecutionManifest,
+    fault: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     payload = guarded.model_dump()
     payload["original"]["argv"] = FIXTURE_ARGV
     job = GuardedExecutionManifest.model_validate(payload)
@@ -73,10 +89,10 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
     deadline = time.monotonic() + 5
     cid = "c" * 64
     created = "2026-01-01T00:00:00Z"
-    trace = []
-    expected_labels = {}
+    trace: list[str] = []
+    expected_labels: dict[str, str] = {}
     state = "created"
-    birth_seen = None
+    birth_seen: PtyContainerBirth | None = None
 
     paths = tuple(
         Path("/fixture/installed") / name
@@ -87,7 +103,7 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
         )
     )
 
-    def verify_artifacts(platform, digest, *, deadline):
+    def verify_artifacts(platform: str, digest: str, *, deadline: float) -> tuple[Path, ...]:
         assert (platform, digest) == (job.profile.platform, manifest.grant.pty_backend_digest)
         return paths
 
@@ -97,23 +113,40 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
     )
 
     class Transport:
-        def verify(self, actual, binding, *, deadline):
+        def verify(
+            self, actual: PtyManifest, binding: GuardedExecutionManifest, *, deadline: float
+        ) -> str:
             assert (actual, binding) == (manifest, job)
             return manifest.digest
 
-        def check_target(self, binding, *, deadline):
+        def check_target(self, binding: GuardedExecutionManifest, *, deadline: float) -> None:
             assert binding is job
 
-        def create(self, actual, binding, labels, *, artifacts, deadline):
+        def create(
+            self,
+            actual: PtyAuthorityResult,
+            binding: GuardedExecutionManifest,
+            labels: dict[str, str],
+            *,
+            artifacts: tuple[Path, ...],
+            deadline: float,
+        ) -> str:
             assert actual is claim and binding is job and artifacts == paths
             expected_labels.update(labels)
             trace.append("create")
             return cid
 
-        def check_config(self, raw, actual, binding, *, deadline):
+        def check_config(
+            self,
+            raw: dict[str, object],
+            actual: PtyAuthorityResult,
+            binding: GuardedExecutionManifest,
+            *,
+            deadline: float,
+        ) -> None:
             assert raw["Id"] == cid and actual is claim and binding is job
 
-        def attach(self, original, *, deadline):
+        def attach(self, original: _Capture, *, deadline: float) -> None:
             nonlocal state
             assert original is capture and original.birth is not None
             trace.append("attach")
@@ -123,10 +156,12 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
                 io.BytesIO(),
             )
             state = "running"
-            original.process = SimpleNamespace(wait=lambda *, timeout: 0)
+            original.process = cast(
+                subprocess.Popen[bytes], SimpleNamespace(wait=lambda *, timeout: 0)
+            )
 
     class Docker:
-        def inspect(self, endpoint, identifier, *, deadline):
+        def inspect(self, endpoint: str, identifier: str, *, deadline: float) -> dict[str, object]:
             assert (endpoint, identifier) == (job.profile.endpoint, cid)
             return {
                 "Id": cid,
@@ -142,7 +177,7 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
                 },
             }
 
-        def stop(self, endpoint, identifier, *, deadline):
+        def stop(self, endpoint: str, identifier: str, *, deadline: float) -> None:
             nonlocal state
             assert (endpoint, identifier, state) == (job.profile.endpoint, cid, "running")
             trace.append("stop")
@@ -150,19 +185,27 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
             if fault == "stop_ack":
                 raise OSError("synthetic stop acknowledgement loss")
 
-        def remove(self, endpoint, identifier, *, deadline):
+        def remove(self, endpoint: str, identifier: str, *, deadline: float) -> None:
             nonlocal state
             assert (endpoint, identifier, state) == (job.profile.endpoint, cid, "exited")
             trace.append("remove")
             state = "removed"
 
-        def absent(self, endpoint, identifier, *, deadline):
+        def absent(self, endpoint: str, identifier: str, *, deadline: float) -> bool:
             assert (endpoint, identifier) == (job.profile.endpoint, cid)
             trace.append("absent")
             return state == "removed"
 
     class Journal:
-        def record_pty_control(self, actual, birth, phase, *, deadline, exit_code=None):
+        def record_pty_control(
+            self,
+            actual: PtyAuthorityResult,
+            birth: PtyContainerBirth,
+            phase: str,
+            *,
+            deadline: float,
+            exit_code: int | None = None,
+        ) -> None:
             assert exit_code == (0 if phase in ("remove_intent", "exited") else None)
             nonlocal birth_seen
             assert actual is claim
@@ -204,9 +247,15 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
             inventory_digest=job.inputs.digest,
             path=Path("/fixture/prepared"),
         )
-        dispatches = []
+        dispatches: list[tuple[str, ...]] = []
 
-        def control(argv, *, endpoint, deadline, observe_reply):
+        def control(
+            argv: tuple[str, ...],
+            *,
+            endpoint: str,
+            deadline: float,
+            observe_reply: Callable[[bytes], None],
+        ) -> None:
             assert endpoint == profile.endpoint and argv[-5:] == (
                 "--",
                 profile.image_id,
@@ -224,7 +273,7 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
             dispatches.append(argv)
             observe_reply(cid.encode())
 
-        cli._control = control
+        monkeypatch.setattr(cli, "_control", control)
         labels = {
             "jeff.job": str(record.job_id),
             "jeff.claim": str(claim_id),
@@ -260,9 +309,9 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
         )
         directory = tmp_path / "review"
         directory.mkdir(mode=0o700)
-        cli.check = lambda: None
-        cli._socket = lambda endpoint: (1,)
-        cli.engine_id = lambda endpoint, *, deadline: profile.engine_id
+        monkeypatch.setattr(cli, "check", lambda: None)
+        monkeypatch.setattr(cli, "_socket", lambda endpoint: (1,))
+        monkeypatch.setattr(cli, "engine_id", lambda endpoint, *, deadline: profile.engine_id)
         concrete = PtyDockerTransport(
             cli,
             SimpleNamespace(verify_target=lambda _decl, **_kw: target),
@@ -273,8 +322,10 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
         assert concrete.verify(manifest, job, deadline=deadline) == manifest.digest
         mkdir = Path.mkdir
 
-        def daemon_mkdir(path, mode=0o777, *args, **kwargs):
-            return mkdir(path, mode & ~0o100 if path.parent == directory else mode, *args, **kwargs)
+        def daemon_mkdir(
+            path: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+        ) -> None:
+            mkdir(path, mode & ~0o100 if path.parent == directory else mode, parents, exist_ok)
 
         monkeypatch.setattr(Path, "mkdir", daemon_mkdir)
         assert concrete.create(claim, job, labels, artifacts=paths, deadline=deadline) == cid
@@ -293,7 +344,7 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
             "jeff.infrastructure.runtime_execution.pty_docker.pty_artifact_paths", verify_artifacts
         )
         argv = ["-I", "-B", "/opt/jeff/pty_guest_candidate.py"]
-        config = {
+        config: dict[str, object] = {
             "Entrypoint": [profile.executable],
             "Cmd": argv,
             "User": "65532:65532",
@@ -306,7 +357,7 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
             "AttachStderr": True,
             "Env": [],
         }
-        host = {
+        host: dict[str, object] = {
             "NetworkMode": "none",
             "IpcMode": "private",
             "CgroupnsMode": "private",
@@ -328,7 +379,7 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
             "RestartPolicy": {"Name": "no"},
             "LogConfig": {"Type": "none"},
         }
-        mounts = [
+        mounts: list[dict[str, object]] = [
             {
                 "Type": "bind",
                 "RW": False,
@@ -342,7 +393,7 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
                 *((path, f"/opt/jeff/{path.name}") for path in paths),
             ]
         ]
-        raw = {
+        raw: dict[str, object] = {
             "Image": profile.image_id,
             "Path": profile.executable,
             "Args": argv,
@@ -362,7 +413,11 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
                 concrete.check_config(raw, claim, job, deadline=deadline)
             obj[key] = old
 
-    backend = PtyOwnedBackend(Transport(), Docker(), Journal())
+    backend = PtyOwnedBackend(
+        cast(VerifiedPtyTransport, Transport()),
+        cast(DockerLifecycleBackend, Docker()),
+        cast(PtyControlJournal, Journal()),
+    )
     assert backend.verify(manifest, job, deadline=deadline) == manifest.digest
     capture = backend.capture_slot()
     if fault in ("birth_ack", "birth_changed"):
@@ -398,16 +453,18 @@ def test_original_birth_is_journalled_before_attach_and_used_at_stop(
 
 
 @pytest.mark.parametrize("drift", [False, True])
-def test_real_attachment_adapter_retains_original_process_before_socket_recheck(monkeypatch, drift):
+def test_real_attachment_adapter_retains_original_process_before_socket_recheck(
+    monkeypatch: pytest.MonkeyPatch, drift: bool
+) -> None:
     endpoint, cid = "unix:///fixture/docker.sock", "c" * 64
     transport = object.__new__(DockerLifecycleCLI)
     transport.binary, transport.config = Path("/fixture/docker"), Path("/fixture/config")
-    transport.check = lambda: None
-    transport._environment = lambda: {"HOME": "/fixture"}
+    monkeypatch.setattr(transport, "check", lambda: None)
+    monkeypatch.setattr(transport, "_environment", lambda: {"HOME": "/fixture"})
     sockets = iter([(1,), (2,) if drift else (1,)])
-    transport._socket = lambda target: next(sockets)
-    seen = []
-    blocked = []
+    monkeypatch.setattr(transport, "_socket", lambda target: next(sockets))
+    seen: list[subprocess.Popen[bytes]] = []
+    blocked: list[tuple[int, bool]] = []
     process = SimpleNamespace(
         **{
             name: SimpleNamespace(fileno=lambda fd=fd: fd)
@@ -415,7 +472,7 @@ def test_real_attachment_adapter_retains_original_process_before_socket_recheck(
         }
     )
 
-    def spawn(argv, **options):
+    def spawn(argv: list[str], **options: object) -> SimpleNamespace:
         assert argv == [
             str(transport.binary),
             "--config",
@@ -442,11 +499,11 @@ def test_real_attachment_adapter_retains_original_process_before_socket_recheck(
     module = "jeff.infrastructure.docker_cli.lifecycle"
     monkeypatch.setattr(f"{module}.subprocess.Popen", spawn)
     monkeypatch.setattr(f"{module}.os.set_blocking", lambda fd, mode: blocked.append((fd, mode)))
-    options = {"retain": seen.append, "deadline": time.monotonic() + 5}
+    deadline = time.monotonic() + 5
     if drift:
         with pytest.raises(DockerBackendFault, match="docker_target_mismatch"):
-            transport.start_pty_attachment(endpoint, cid, **options)
+            transport.start_pty_attachment(endpoint, cid, retain=seen.append, deadline=deadline)
     else:
-        transport.start_pty_attachment(endpoint, cid, **options)
+        transport.start_pty_attachment(endpoint, cid, retain=seen.append, deadline=deadline)
     assert seen == [process]
     assert blocked == ([] if drift else [(3, False), (4, False), (5, False)])

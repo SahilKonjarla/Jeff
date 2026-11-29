@@ -2,7 +2,7 @@
 
 import io
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from test_pty_session import _pending
@@ -13,6 +13,7 @@ from jeff.application.execution.pty_authority import (
     PtyManifest,
 )
 from jeff.application.execution.pty_frames import PtyFrameFault
+from jeff.application.execution.pty_session import PtyGrant, PtySession
 from jeff.domain.execution import AuthorityState
 from jeff.infrastructure.runtime_execution.pty_admission import (
     OneShotPtyAdmission,
@@ -46,8 +47,9 @@ class Lane:
         return len(data) - int(self.short)
 
 
-def _issuer():
+def _issuer() -> tuple[PtySession, UUID, PtyHandoffIssuer]:
     pending = _pending()
+    assert isinstance(pending.grant, PtyGrant)
     claim, project = uuid4(), uuid4()
     manifest = PtyManifest(
         kind="interactive_pty_v1",

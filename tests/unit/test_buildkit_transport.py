@@ -215,4 +215,4 @@ def test_fixed_archive_exchange(fault: str | None, monkeypatch: pytest.MonkeyPat
         "unsafe_export": ["save"],
         "bad_extra_blob": ["save"],
         "collision": ["save", "mkdir"],
-    }.get(fault, ["save", "mkdir", "stage", "build", "result"])
+    }.get(fault or "", ["save", "mkdir", "stage", "build", "result"])

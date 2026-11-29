@@ -12,6 +12,7 @@ import re
 import stat
 import sys
 import time
+from concurrent.futures import Future
 from contextlib import suppress
 from importlib import import_module
 
@@ -23,7 +24,7 @@ from jeff.application.execution.native_pty import (
     NativePtySettings,
 )
 from jeff.application.execution.ports import FreshExecutionService
-from jeff.application.execution.pty_authority import PtyAuthorityOperation
+from jeff.application.execution.pty_authority import PtyAuthorityOperation, PtyAuthorityResult
 from jeff.application.runtime import (
     DEFAULT_RUNTIME_LIMITS,
     PROTOCOL_REVISION,
@@ -37,7 +38,7 @@ from jeff.infrastructure.postgres_execution_actor import PostgresExecutionActor
 from jeff.infrastructure.postgres_project_actor import PostgresProjectActor
 from jeff.infrastructure.postgres_storage import PostgresStorage
 from jeff.infrastructure.runtime_execution.native_pty_launch import open_reviewed_native_pty
-from jeff.infrastructure.runtime_execution.pty_launch import PtyLaunchCall
+from jeff.infrastructure.runtime_execution.pty_launch import LaunchedPtyLifetime, PtyLaunchCall
 from jeff.infrastructure.runtime_pty_reservation import PtyReservation
 from jeff.infrastructure.runtime_settings import load_or_create_settings
 from jeff.infrastructure.runtime_state import Ownership
@@ -252,7 +253,9 @@ async def serve_postgres(
     ):
         execution_actor, coordinator = actor, configured
 
-        def review_terminal(call: PtyAuthorityOperation, deadline: float):
+        def review_terminal(
+            call: PtyAuthorityOperation, deadline: float
+        ) -> Future[PtyAuthorityResult]:
             if isinstance(call.manifest, NativePtyManifest):
                 settings = native_pty
                 if (
@@ -273,7 +276,7 @@ async def serve_postgres(
                 if settings is None:
                     raise DockerBackendFault("docker_authority_required")
 
-                def open_native(end: float):
+                def open_native(end: float) -> LaunchedPtyLifetime:
                     owner.check()
                     return open_reviewed_native_pty(
                         settings, execution_actor, identity.instance_id, call, deadline=end

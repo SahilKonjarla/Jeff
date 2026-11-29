@@ -14,7 +14,7 @@ from jeff.application.execution.pty_session import PtyRequest
 from jeff.application.execution.pty_terminal import TerminalEnd, TerminalOutput
 from jeff.infrastructure.runtime_output import _sensitive
 
-from .pty_attach_io import InteractiveCapture, _pipe, _ready
+from .pty_attach_io import InteractiveCapture, _Pipe, _pipe, _ready
 
 _LINE = re.compile(
     rb"(?:pty fixture ready|bye|rows=[0-9]{1,2} columns=[0-9]{2,3}|echo: [ -~]{0,128})\n"
@@ -57,7 +57,7 @@ class CapturedTerminalLane:
             raise PtyFrameFault("PTY capture is incomplete.")
         return writer, output, status
 
-    def _snapshot(self):
+    def _snapshot(self) -> tuple[_Pipe, ...]:
         return tuple(
             _pipe(stream, mode=mode)
             for stream, mode in zip(

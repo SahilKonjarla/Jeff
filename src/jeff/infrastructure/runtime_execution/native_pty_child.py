@@ -22,7 +22,7 @@ from jeff.application.execution.native_pty import (
     NativePtyManifest,
 )
 from jeff.application.execution.pty_frames import decode_pty_frame
-from jeff.application.execution.pty_session import PtyInput, PtyRequest
+from jeff.application.execution.pty_session import PtyInput, PtyRequest, PtyResize
 from jeff.application.execution.pty_terminal import TerminalEnd, TerminalOutput
 
 from .native_pty_artifact import NativePtyFault, _budget, _safe_directories, verify_native_bundle
@@ -231,8 +231,10 @@ class NativeTerminalLane:
                 self._check(end)
                 if os.write(self._fd, action.data) != len(action.data):
                     raise NativePtyFault("Native terminal input unconfirmed.")
-            else:
+            elif isinstance(action, PtyResize):
                 termios.tcsetwinsize(self._fd, (action.rows, action.columns))
+            else:
+                raise NativePtyFault("Native terminal action is unavailable.")
             self._check(end)
             return len(frame)
         except Exception:

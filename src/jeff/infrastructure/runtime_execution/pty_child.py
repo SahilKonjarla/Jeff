@@ -3,7 +3,7 @@
 from typing import Never, Protocol
 from uuid import UUID
 
-from jeff.application.execution.pty_session import FIXTURE_ARGV, PtySession
+from jeff.application.execution.pty_session import FIXTURE_ARGV, PtyGrant, PtySession
 
 
 class PtyChildSetupFault(RuntimeError):
@@ -61,6 +61,9 @@ def enter_pty_child(session: PtySession, pty: ChildPty, ops: PtyChildOps) -> Nev
             session.session_id,
         ):
             raise PtyChildSetupFault("Child PTY does not match the live admission.")
+        grant = session.grant
+        if not isinstance(grant, PtyGrant):
+            raise PtyChildSetupFault("Child PTY requires a container grant.")
         slave = pty.slave_fd
         if type(slave) is not int or slave < 3:
             raise PtyChildSetupFault("Child PTY slave overlaps a standard descriptor.")
@@ -71,7 +74,7 @@ def enter_pty_child(session: PtySession, pty: ChildPty, ops: PtyChildOps) -> Nev
         for standard in (0, 1, 2):
             ops.duplicate_to_standard(slave, standard)
         ops.close_from(3)
-        ops.enforce_policy(session.grant.pty_backend_digest)
+        ops.enforce_policy(grant.pty_backend_digest)
         ops.exec_fixture(FIXTURE_ARGV)
     except (OSError, ValueError):
         raise PtyChildSetupFault("Child PTY setup or handoff failed.") from None

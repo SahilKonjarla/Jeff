@@ -3,7 +3,7 @@
 import json
 import time
 from pathlib import Path
-from typing import Literal, cast
+from typing import Any, Literal, Never, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -65,7 +65,7 @@ def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
     effects: list[str] = []
     restart_fails = False
 
-    def forbidden():
+    def forbidden() -> Never:
         raise AssertionError("No live process or database connection expected")
 
     storage = PostgresStorage(forbidden, RuntimeError, owner)
@@ -164,11 +164,13 @@ def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
 
     app = create_app(lambda: cast(ProjectClient, Client()), forbidden)
 
-    def cli(*args: str, code: int = 0, workflow: bool = False):
+    def cli(*args: str, code: int = 0, workflow: bool = False) -> dict[str, Any]:
         group = ["project"] if workflow else ["docker", "service"]
         result = CliRunner().invoke(app, [*group, *args, "--json"])
         assert result.exit_code == code, (result.output, result.exception)
-        return json.loads(result.stdout)
+        data = json.loads(result.stdout)
+        assert isinstance(data, dict)
+        return data
 
     try:
         db.schema_ready = False

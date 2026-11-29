@@ -2,20 +2,30 @@
 
 import gzip
 import hashlib
+import subprocess
 import time
+from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from test_compose_lifecycle import _start
 
-from jeff.application.compose_service_build import _context
+from jeff.application.compose_service_build import BuildStageFault, _context
 from jeff.application.execution import DockerBackendFault
 from jeff.infrastructure.docker_cli import vm_buildkit as vm
-from jeff.infrastructure.docker_cli.vm_buildkit_boot import _MARKERS
+from jeff.infrastructure.docker_cli.build_archive import ARCHIVE_LIMIT
+from jeff.infrastructure.docker_cli.service_build import VerifiedLocalBase
+from jeff.infrastructure.docker_cli.transport import _DockerCLI
+from jeff.infrastructure.docker_cli.vm_buildkit_boot import _MARKERS, _boot
 
 
 @pytest.mark.parametrize("fault", [None, "drift", "symlink", "writable"])
-def test_verify_only_exact_installation_artifact(tmp_path, monkeypatch, fault):
+def test_verify_only_exact_installation_artifact(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str | None,
+) -> None:
     raw = b"synthetic runtime file"
     artifact = tmp_path / "Image"
     artifact.write_bytes(raw)
@@ -35,10 +45,14 @@ def test_verify_only_exact_installation_artifact(tmp_path, monkeypatch, fault):
 
 
 @pytest.mark.parametrize("stage", [None, "vm_boot", "guest_build", "guest_export"])
-def test_vm_device_list_has_no_network_or_host_mounts(tmp_path, monkeypatch, stage):
-    calls = []
+def test_vm_device_list_has_no_network_or_host_mounts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str | None,
+) -> None:
+    calls: list[tuple[str, ...]] = []
 
-    def popen(argv, **options):
+    def popen(argv: tuple[str, ...], **options: object) -> SimpleNamespace:
         calls.append(argv)
         assert options["cwd"] == tmp_path
         assert options["env"] == {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "LC_ALL": "C"}
@@ -51,12 +65,12 @@ def test_vm_device_list_has_no_network_or_host_mounts(tmp_path, monkeypatch, sta
             (tmp_path / "console.log").write_bytes(b"\r\n".join(markers) + b"\r\n")
         return SimpleNamespace(poll=lambda: 0 if stage is None else 1)
 
-    monkeypatch.setattr(vm.subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     if stage is None:
-        vm._boot(tmp_path, time.monotonic() + 1)
+        _boot(tmp_path, time.monotonic() + 1)
     else:
-        with pytest.raises(vm.BuildStageFault) as error:
-            vm._boot(tmp_path, time.monotonic() + 1)
+        with pytest.raises(BuildStageFault) as error:
+            _boot(tmp_path, time.monotonic() + 1)
         assert error.value.stage == stage
     assert len(calls) == 1
     argv = calls[0]
@@ -67,11 +81,15 @@ def test_vm_device_list_has_no_network_or_host_mounts(tmp_path, monkeypatch, sta
     ]
 
 
-def test_production_staging_packages_the_exact_base_and_context(tmp_path, monkeypatch):
-    worker = vm.VerifiedVMBuildKit(SimpleNamespace(home=tmp_path), _start(), b"fixture", tmp_path)
+def test_production_staging_packages_the_exact_base_and_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cli = cast(_DockerCLI, SimpleNamespace(home=tmp_path))
+    worker = vm.VerifiedVMBuildKit(cli, _start(), b"fixture", tmp_path)
     action = worker.manifest(no_cache=True)
     archive = {"oci-layout": b'{"imageLayoutVersion":"1.0.0"}', "index.json": b"base index"}
-    base = vm.VerifiedLocalBase(archive, "sha256:" + "e" * 64)
+    base = VerifiedLocalBase(archive, "sha256:" + "e" * 64)
     monkeypatch.setattr(
         vm,
         "_artifact",
@@ -81,7 +99,7 @@ def test_production_staging_packages_the_exact_base_and_context(tmp_path, monkey
     )
     vm._stage(tmp_path, tmp_path, base, action, _context(b"fixture"), time.monotonic() + 2)
     assert (tmp_path / "vfkit").stat().st_mode & 0o777 == 0o500
-    assert (tmp_path / "result.raw").stat().st_size == vm._OFFSET + vm.ARCHIVE_LIMIT
+    assert (tmp_path / "result.raw").stat().st_size == vm._OFFSET + ARCHIVE_LIMIT
     packed = gzip.decompress((tmp_path / "initrd").read_bytes())
     assert packed.startswith(b"vendor initrd070701")
     assert b"proof/base.tar\0" in packed and b"base index" in packed
@@ -89,8 +107,11 @@ def test_production_staging_packages_the_exact_base_and_context(tmp_path, monkey
     assert b"force-network-mode=none" in packed and b"--no-cache" in packed
 
 
-def test_review_changes_with_exact_vm_bundle_or_source(tmp_path, monkeypatch):
-    cli = SimpleNamespace(home=tmp_path)
+def test_review_changes_with_exact_vm_bundle_or_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cli = cast(_DockerCLI, SimpleNamespace(home=tmp_path))
     worker = vm.VerifiedVMBuildKit(cli, _start(), b"fixture", tmp_path)
     reviewed = worker.manifest()
     assert reviewed.digest != worker.manifest(no_cache=True).digest

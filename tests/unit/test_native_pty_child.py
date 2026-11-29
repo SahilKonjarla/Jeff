@@ -5,9 +5,13 @@ import os
 import plistlib
 import signal
 import struct
+import subprocess
+import termios
 import time
+import tty
+from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -30,8 +34,10 @@ from jeff.infrastructure.runtime_execution.pty_worker_session import PtyWorkerSe
 
 @pytest.mark.parametrize("fault", [None, "changed", "extra_entitlement", "cdhash"])
 def test_verified_artifact_checks_exact_bytes_signature_and_entitlements(
-    tmp_path, monkeypatch, fault
-):
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str | None,
+) -> None:
     bundle = tmp_path / "Fixture.app"
     binary = bundle / "Contents/MacOS/jeff-pty"
     binary.parent.mkdir(parents=True)
@@ -53,9 +59,9 @@ def test_verified_artifact_checks_exact_bytes_signature_and_entitlements(
         code_directory_hash="c" * 40,
     )
     monkeypatch.setattr(artifacts, "_safe_directories", lambda _path: None)
-    calls = []
+    calls: list[tuple[str, ...]] = []
 
-    def codesign(args, *, deadline):
+    def codesign(args: tuple[str, ...], *, deadline: float) -> tuple[bytes, bytes]:
         calls.append(args)
         if args[0] == "--verify":
             return b"", b""
@@ -91,7 +97,11 @@ def test_verified_artifact_checks_exact_bytes_signature_and_entitlements(
         "terminal_ack",
     ],
 )
-def test_only_original_child_can_be_cancelled_after_durable_intent(tmp_path, monkeypatch, fault):
+def test_only_original_child_can_be_cancelled_after_durable_intent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str | None,
+) -> None:
     workspace = tmp_path / "work"
     workspace.mkdir(mode=0o700)
     bundle = tmp_path / "Fixture.app"
@@ -111,37 +121,47 @@ def test_only_original_child_can_be_cancelled_after_durable_intent(tmp_path, mon
     ended = False
     deadline = time.monotonic() + 5
 
-    def journal(stage, observed_job, observed_claim, end):
+    def journal(stage: str, observed_job: UUID, observed_claim: UUID, end: float) -> None:
         assert (observed_job, observed_claim, end) == (job, claim, deadline)
         trace.append(stage)
         if fault == stage + "_ack":
             raise OSError("synthetic lost acknowledgement")
 
     class Journal:
-        def launch_intent(self, observed_job, observed_claim, reviewed, *, deadline):
+        def launch_intent(
+            self,
+            job: UUID,
+            claim: UUID,
+            reviewed: NativePtyManifest,
+            *,
+            deadline: float,
+        ) -> None:
             assert reviewed == manifest
-            journal("launch", observed_job, observed_claim, deadline)
+            journal("launch", job, claim, deadline)
             if fault == "workspace_changed":
                 workspace.rename(tmp_path / "original-work")
                 workspace.mkdir(mode=0o700)
 
-        def child_started(self, observed_job, observed_claim, pid, *, deadline):
+        def child_started(self, job: UUID, claim: UUID, pid: int, *, deadline: float) -> None:
             assert pid == 41
-            journal("birth", observed_job, observed_claim, deadline)
+            journal("birth", job, claim, deadline)
 
-        def stop_intent(self, observed_job, observed_claim, *, deadline):
-            journal("stop", observed_job, observed_claim, deadline)
+        def stop_intent(self, job: UUID, claim: UUID, *, deadline: float) -> None:
+            journal("stop", job, claim, deadline)
 
-        def cancelled(self, observed_job, observed_claim, *, deadline):
-            journal("terminal", observed_job, observed_claim, deadline)
+        def cancelled(self, job: UUID, claim: UUID, *, deadline: float) -> None:
+            journal("terminal", job, claim, deadline)
+
+        def exited(self, job: UUID, claim: UUID, code: int, *, deadline: float) -> None:
+            pytest.fail("The cancel path must not record normal exit.")
 
     class Child:
         pid = 41
 
-        def poll(self):
+        def poll(self) -> int | None:
             return -signal.SIGTERM if ended else None
 
-        def send_signal(self, signum):
+        def send_signal(self, signum: int) -> None:
             nonlocal ended
             assert signum == signal.SIGTERM and not ended
             trace.append("signal")
@@ -149,11 +169,11 @@ def test_only_original_child_can_be_cancelled_after_durable_intent(tmp_path, mon
             if fault == "signal_ack":
                 raise OSError("synthetic signal failure")
 
-        def wait(self, *, timeout):
+        def wait(self, *, timeout: float) -> int:
             assert ended and timeout > 0
             return -signal.SIGTERM
 
-    def spawn(argv, **args):
+    def spawn(argv: tuple[str, ...], **args: object) -> Child:
         assert argv == (str(binary),) and args["cwd"] == workspace and args["close_fds"]
         assert args["start_new_session"] and args["stdin"] == args["stdout"] == 402
         assert args["env"] == {"HOME": str(workspace), "PATH": "/usr/bin:/bin", "LC_ALL": "C"}
@@ -161,32 +181,35 @@ def test_only_original_child_can_be_cancelled_after_durable_intent(tmp_path, mon
         return Child()
 
     monkeypatch.setattr(native, "sys", SimpleNamespace(platform="darwin"))
-    monkeypatch.setattr(native.os, "uname", lambda: SimpleNamespace(machine="arm64"))
+    monkeypatch.setattr(os, "uname", lambda: SimpleNamespace(machine="arm64"))
     monkeypatch.setattr(native, "_safe_directories", lambda _path: None)
+
+    def verify(*_args: object, **_kwargs: object) -> Path:
+        trace.append("verify")
+        return binary
+
+    monkeypatch.setattr(native, "verify_native_bundle", verify)
+    monkeypatch.setattr(os, "openpty", lambda: (401, 402))
+    close = os.close
     monkeypatch.setattr(
-        native, "verify_native_bundle", lambda *_a, **_kw: trace.append("verify") or binary
-    )
-    monkeypatch.setattr(native.os, "openpty", lambda: (401, 402))
-    close = native.os.close
-    monkeypatch.setattr(
-        native.os,
+        os,
         "close",
         lambda fd: trace.append(f"close:{fd}") if fd in (401, 402) else close(fd),
     )
-    monkeypatch.setattr(native.os, "set_blocking", lambda *_a: None)
-    monkeypatch.setattr(native.tty, "setraw", lambda _fd: None)
-    monkeypatch.setattr(native.termios, "tcsetwinsize", lambda *_a: None)
-    monkeypatch.setattr(native.subprocess, "Popen", spawn)
+    monkeypatch.setattr(os, "set_blocking", lambda *_a: None)
+    monkeypatch.setattr(tty, "setraw", lambda _fd: None)
+    monkeypatch.setattr(termios, "tcsetwinsize", lambda *_a: None)
+    monkeypatch.setattr(subprocess, "Popen", spawn)
     child = native.NativePtyChild(bundle, pin, workspace, Journal())
     if fault in ("launch_ack", "birth_ack"):
         with pytest.raises(OSError):
             child.start(manifest, job, claim, deadline=deadline)
     elif fault == "workspace_changed":
-        with pytest.raises(native.NativePtyFault, match="workspace changed before dispatch"):
+        with pytest.raises(artifacts.NativePtyFault, match="workspace changed before dispatch"):
             child.start(manifest, job, claim, deadline=deadline)
     else:
         child.start(manifest, job, claim, deadline=deadline)
-    with pytest.raises(native.NativePtyFault):
+    with pytest.raises(artifacts.NativePtyFault):
         child.start(manifest, job, claim, deadline=deadline)
     assert child.cancel(deadline=deadline).outcome == ("cancelled" if fault is None else "unknown")
     assert child.cancel(deadline=deadline).outcome == "unknown"
@@ -198,10 +221,13 @@ def test_only_original_child_can_be_cancelled_after_durable_intent(tmp_path, mon
         "birth_ack": launched,
         "stop_ack": launched + ["stop"],
         "signal_ack": launched + ["stop", "signal"],
-    }.get(fault, launched + ["stop", "signal", "close:401", "terminal"])
+    }.get(fault or "", launched + ["stop", "signal", "close:401", "terminal"])
 
 
-def test_native_original_master_joins_shared_worker_session(tmp_path, monkeypatch):
+def test_native_original_master_joins_shared_worker_session(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     workspace = tmp_path / "work"
     workspace.mkdir(mode=0o700)
     pin = NativePtyArtifact(
@@ -221,19 +247,21 @@ def test_native_original_master_joins_shared_worker_session(tmp_path, monkeypatc
         child_started=lambda *_a, **_k: trace.append("started"),
         exited=lambda *args, **_k: trace.append(args),
     )
-    slave = None
+    slave: int | None = None
 
-    def spawn(_argv, **settings):
+    def spawn(_argv: tuple[str, ...], **settings: object) -> SimpleNamespace:
         nonlocal slave
-        slave = os.dup(settings["stdin"])
+        stdin = settings["stdin"]
+        assert isinstance(stdin, int)
+        slave = os.dup(stdin)
         os.write(slave, b"native fixture ready\n")
         return SimpleNamespace(pid=41, wait=lambda *, timeout: 0)
 
     monkeypatch.setattr(native, "sys", SimpleNamespace(platform="darwin"))
-    monkeypatch.setattr(native.os, "uname", lambda: SimpleNamespace(machine="arm64"))
+    monkeypatch.setattr(os, "uname", lambda: SimpleNamespace(machine="arm64"))
     monkeypatch.setattr(native, "_safe_directories", lambda _path: None)
     monkeypatch.setattr(native, "verify_native_bundle", lambda *_a, **_kw: tmp_path / "jeff-pty")
-    monkeypatch.setattr(native.subprocess, "Popen", spawn)
+    monkeypatch.setattr(subprocess, "Popen", spawn)
     child = native.NativePtyChild(tmp_path / "Fixture.app", pin, workspace, journal)
     deadline = time.monotonic() + 2
 

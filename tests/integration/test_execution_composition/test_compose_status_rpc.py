@@ -118,14 +118,20 @@ def test_status_cli_via_authenticated_project_rpc(
 
         monkeypatch.setattr(composition, "ComposeInspectionCLI", FakeCLI)
 
-        def ports(target: Project, deadline: float) -> ProcessPortsSuccess:
-            assert mode == "ports" and target == project and deadline > time.monotonic()
+        expected_project = project
+
+        def ports(project: Project, deadline: float) -> ProcessPortsSuccess:
+            assert mode == "ports" and project == expected_project and deadline > time.monotonic()
             return ProcessPortsSuccess(
                 data=ProcessPortsData(listeners=(NativeListener(pid=42, port=8000),))
             )
 
-        def processes(target: Project, deadline: float) -> ProcessListSuccess:
-            assert mode == "process-list" and target == project and deadline > time.monotonic()
+        def processes(project: Project, deadline: float) -> ProcessListSuccess:
+            assert (
+                mode == "process-list"
+                and project == expected_project
+                and deadline > time.monotonic()
+            )
             return ProcessListSuccess(data=ProcessListData(pids=(42,)))
 
         service_commands = object.__new__(ServiceCommands) if mode == "service-apply" else None

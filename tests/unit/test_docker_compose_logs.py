@@ -2,12 +2,14 @@
 
 import json
 import os
+import subprocess
 import time
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 
-from jeff.application.compose_status import COMPOSE_LOG_LIMIT
+from jeff.application.compose_status import COMPOSE_LOG_LIMIT, ComposeLogsData
 from jeff.application.execution import DockerBackendFault
 from jeff.infrastructure.docker_cli import compose, transport
 
@@ -57,11 +59,11 @@ def test_log_capture_with_real_pipes_and_no_process(
     monkeypatch.setattr(cli, "check", lambda: None)
     monkeypatch.setattr(cli, "_socket", lambda _: (1,))
     monkeypatch.setattr(cli, "_control", lambda *args, **kwargs: _row())
-    assert COMPOSE_LOG_LIMIT == transport.COMPOSE_LOG_LIMIT == 16384
+    assert COMPOSE_LOG_LIMIT == vars(transport)["COMPOSE_LOG_LIMIT"] == 16384
     if mode == "oversized":
         monkeypatch.setattr(transport, "COMPOSE_LOG_LIMIT", 8)
 
-    def pipe(data: bytes):
+    def pipe(data: bytes) -> BinaryIO:
         read, write = os.pipe()
         try:
             os.write(write, data)
@@ -83,9 +85,9 @@ def test_log_capture_with_real_pipes_and_no_process(
         def wait(self, timeout: float) -> int:
             return self.poll()
 
-    monkeypatch.setattr(transport.subprocess, "Popen", Captured)
+    monkeypatch.setattr(subprocess, "Popen", Captured)
 
-    def logs():
+    def logs() -> ComposeLogsData:
         return cli.compose_logs(
             endpoint=_ENDPOINT,
             project="sandbox-project",

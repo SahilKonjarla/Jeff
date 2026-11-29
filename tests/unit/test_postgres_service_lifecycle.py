@@ -5,6 +5,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from copy import deepcopy
+from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -22,7 +23,7 @@ from jeff.application.execution import ReviewFault
 from jeff.application.storage import StorageFault
 from jeff.infrastructure.postgres_execution import find_authority
 from jeff.infrastructure.postgres_service_lifecycle import _attempt
-from jeff.infrastructure.postgres_storage import PostgresStorage
+from jeff.infrastructure.postgres_storage import Connection, PostgresStorage
 
 
 class _Rows:
@@ -128,7 +129,7 @@ def test_service_claim_and_terminal_facts_share_writer_transaction(
     db = _Database()
     owner = uuid4()
 
-    def no_connection() -> _Database:
+    def no_connection() -> Connection:
         raise AssertionError("No PostgreSQL connection is approved")
 
     storage = PostgresStorage(no_connection, RuntimeError, owner)
@@ -147,7 +148,7 @@ def test_service_claim_and_terminal_facts_share_writer_transaction(
         )
         proposed = storage.service_authority(op, deadline=deadline)
         with pytest.raises(ReviewFault, match="execution_not_found"):
-            find_authority(db, proposed.record.approval_id)
+            find_authority(cast(Connection, db), proposed.record.approval_id)
         approve = ServiceAuthorityOperation.model_validate(
             op.model_dump()
             | dict(

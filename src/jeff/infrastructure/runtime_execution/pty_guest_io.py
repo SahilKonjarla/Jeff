@@ -16,7 +16,7 @@ from jeff.application.execution.pty_frames import (
     PtyFrameFault,
     pty_payload_length,
 )
-from jeff.application.execution.pty_session import Digest, PtySession
+from jeff.application.execution.pty_session import Digest, PtyGrant, PtySession
 
 from .pty_bridge import GuestPtyMaster
 from .pty_parent import ChildEnd, InputFrame, MasterOutput, OwnedCancel
@@ -48,11 +48,12 @@ def admit_guest_session(
     if session.stage != "pending":
         raise PtyFrameFault("Interactive admission is not pending.")
     proof = verifier.consume_live_admission(session)
-    if (proof.session_id, proof.job_manifest_digest, proof.backend_digest) != (
-        session.session_id,
-        session.grant.job_manifest_digest,
-        session.grant.pty_backend_digest,
-    ):
+    grant = session.grant
+    if not isinstance(grant, PtyGrant) or (
+        proof.session_id,
+        proof.job_manifest_digest,
+        proof.backend_digest,
+    ) != (session.session_id, grant.job_manifest_digest, grant.pty_backend_digest):
         raise PtyFrameFault("Interactive admission does not match the reviewed session.")
     return session.admit(proof.grant_digest, owner=proof.owner_id, job=proof.job_id, now_ms=now_ms)
 

@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from jeff.application.dispatch import ActivityFault, HistoryQuery, ProjectCall, SubscriptionQuery
+from jeff.application.questions import QuestionSuccess
 from jeff.application.runtime import ControlFault, ControlSuccess, RuntimeLayout
 from jeff.infrastructure.runtime_ipc import RuntimeProjectClient
 from jeff.infrastructure.runtime_process import RuntimeController
@@ -117,7 +118,7 @@ subprocess.Popen=popen
         call = ProjectCall(operation="ask", directory=git_repo, question="what branch am I on?")
         with client.subscribe(SubscriptionQuery(directory=git_repo)) as stream:
             reply = client.execute(call)
-            assert reply.result.ok and reply.accepted is True
+            assert isinstance(reply.result, QuestionSuccess) and reply.accepted is True
             assert reply.receipt is not None and reply.receipt.finished_at_ms is not None
             assert reply.result.data.project_id == project_id
             observed = []

@@ -2,7 +2,7 @@
 
 import time
 from types import SimpleNamespace
-from typing import cast
+from typing import Literal, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -15,6 +15,7 @@ from jeff.application.compose_lifecycle import (
     ServiceAuthorityOperation,
     ServiceAuthorityRecord,
     ServiceAuthorityResult,
+    ServiceBuild,
     ServiceEvent,
     ServiceResources,
     ServiceStart,
@@ -24,6 +25,7 @@ from jeff.application.compose_lifecycle import (
 from jeff.application.compose_service_build import BuildStageFault, FixtureBuildAdapter
 from jeff.application.compose_service_worker import (
     HealthRelayEndpoint,
+    ServiceBackend,
     ServiceWork,
     ServiceWorker,
     ServiceWorkResult,
@@ -71,21 +73,27 @@ def test_build_needs_verified_worker_and_acknowledged_intent(fault: str | None) 
         manifest_digest="sha256:" + "e" * 64,
         platform=action.platform,
     )
-    trace = []
-    history = ()
+    trace: list[str] = []
+    history: tuple[ServiceEvent, ...] = ()
 
     class Builder:
-        def manifest(self, *, no_cache):
+        def manifest(self, *, no_cache: bool = False) -> ServiceBuild:
             assert no_cache is True
             return action
 
-        def verify(self, actual, *, deadline):
-            assert actual == action
+        def verify(self, action: ServiceBuild, *, deadline: float) -> str:
+            assert action == approved.manifest
             trace.append("verify")
             return "f" * 64 if fault == "worker_changed" else action.digest
 
-        def build(self, actual, *, reviewed_digest, deadline):
-            assert (actual, reviewed_digest) == (action, action.digest)
+        def build(
+            self,
+            approved: ServiceBuild,
+            *,
+            reviewed_digest: str,
+            deadline: float,
+        ) -> BuiltServiceImage | Literal["unknown"]:
+            assert (approved, reviewed_digest) == (action, action.digest)
             assert history[-1].phase == "intent"
             trace.append("build")
             if fault == "build_stage":
@@ -93,13 +101,24 @@ def test_build_needs_verified_worker_and_acknowledged_intent(fault: str | None) 
             return "unknown" if fault == "build" else artifact
 
     class Journal:
-        def service_authority(self, operation, *, deadline):
+        def service_authority(
+            self,
+            operation: ServiceAuthorityOperation,
+            *,
+            deadline: float,
+        ) -> ServiceAuthorityResult:
             trace.append(operation.operation)
             if operation.operation == "show":
                 return ServiceAuthorityResult(record=approved)
             return ServiceAuthorityResult(record=consumed, launch_claim=claim)
 
-        def record_service(self, attempt, event, *, deadline):
+        def record_service(
+            self,
+            attempt: ServiceAttempt,
+            event: ServiceEvent,
+            *,
+            deadline: float,
+        ) -> None:
             nonlocal history
             trace.append(event.phase)
             history = append_service_event(attempt, history, event)
@@ -134,7 +153,7 @@ def test_build_needs_verified_worker_and_acknowledged_intent(fault: str | None) 
         "intent_ack": ["show", "verify", "claim", "intent"],
         "build": ["show", "verify", "claim", "intent", "build", "unknown"],
         "build_stage": ["show", "verify", "claim", "intent", "build", "unknown"],
-    }.get(fault, ["show", "verify", "claim", "intent", "build", "built"])
+    }.get(fault or "", ["show", "verify", "claim", "intent", "build", "built"])
 
 
 @pytest.mark.parametrize(
@@ -250,7 +269,10 @@ def test_service_work_waits_for_claim_and_journal_acknowledgements(fault: str | 
     dispatch = cast(ProjectDispatcher, SimpleNamespace())
     relays = Relays()
     queue = RuntimeDispatcher(
-        dispatch, service_worker=ServiceWorker(Journal(), Backend(), owner, relays=relays)
+        dispatch,
+        service_worker=ServiceWorker(
+            Journal(), cast(ServiceBackend, Backend()), owner, relays=relays
+        ),
     )
 
     def submit() -> ServiceWorkResult:
@@ -305,7 +327,10 @@ def test_service_work_waits_for_claim_and_journal_acknowledgements(fault: str | 
     )
     history, trace = (), []
     queue = RuntimeDispatcher(
-        dispatch, service_worker=ServiceWorker(Journal(), Backend(), owner, relays=relays)
+        dispatch,
+        service_worker=ServiceWorker(
+            Journal(), cast(ServiceBackend, Backend()), owner, relays=relays
+        ),
     )
     queue.start()
     try:

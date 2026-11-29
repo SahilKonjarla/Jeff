@@ -24,7 +24,7 @@ ComposeName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,6
 ContainerState = Literal["created", "running", "paused", "restarting", "removing", "exited", "dead"]
 ComposeHealth = Literal["starting", "healthy", "unhealthy", "not_configured", "unknown"]
 COMPOSE_LOG_LIMIT = 16_384
-COMPOSE_LOG_TAIL = 40
+COMPOSE_LOG_TAIL: Literal[40] = 40
 
 
 class _ComposeModel(BaseModel):

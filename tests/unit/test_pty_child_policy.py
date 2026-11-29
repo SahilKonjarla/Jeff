@@ -33,6 +33,7 @@ def _evaluate(policy: bytes, syscall: int, arch: int, fd: int = 0, request: int 
         elif code == 0x45:
             pc += yes if acc & data else no
         elif code == 0x06:
+            assert isinstance(data, int)
             return data
         else:
             pytest.fail("Unexpected cBPF instruction")

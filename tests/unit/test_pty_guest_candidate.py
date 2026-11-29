@@ -5,7 +5,9 @@ import hashlib
 import io
 import os
 import stat
+import subprocess
 from types import SimpleNamespace
+from typing import Self, cast
 from uuid import uuid4
 
 import pytest
@@ -59,16 +61,16 @@ def test_terminal_exchange_reports_fixed_reason_without_publishing_raw_data(
     reason: str,
 ) -> None:
     class Poller:
-        def __enter__(self):
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *_: object) -> None:
             pass
 
         def register(self, fd: int, event: int) -> None:
-            assert fd in (0, 8) and event == candidate.selectors.EVENT_READ
+            assert fd in (0, 8) and event == 1
 
-        def select(self, timeout: float):
+        def select(self, timeout: float) -> list[tuple[SimpleNamespace, int]]:
             assert timeout > 0
             return [(SimpleNamespace(fd=descriptor), 1)]
 
@@ -88,7 +90,8 @@ def test_terminal_exchange_reports_fixed_reason_without_publishing_raw_data(
         candidate, "selectors", SimpleNamespace(DefaultSelector=Poller, EVENT_READ=1)
     )
     with pytest.raises(candidate.TerminalRefused) as caught:
-        candidate._terminal_stage(8, SimpleNamespace(poll=lambda: None), uuid4(), {}, 2)
+        child = cast(subprocess.Popen[bytes], SimpleNamespace(poll=lambda: None))
+        candidate._terminal_stage(8, child, uuid4(), {}, 2)
     assert caught.value.code == reason
 
 
@@ -140,7 +143,7 @@ def test_drained_pty_with_early_child_exit_is_not_input_eof(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class Poller:
-        def __enter__(self):
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *_: object) -> None:
@@ -152,7 +155,7 @@ def test_drained_pty_with_early_child_exit_is_not_input_eof(
         def unregister(self, fd: int) -> None:
             assert fd in (0, 8)
 
-        def select(self, timeout: float):
+        def select(self, timeout: float) -> list[tuple[SimpleNamespace, int]]:
             assert timeout > 0
             return [(SimpleNamespace(fd=8), 1)]
 
@@ -166,5 +169,6 @@ def test_drained_pty_with_early_child_exit_is_not_input_eof(
         candidate, "selectors", SimpleNamespace(DefaultSelector=Poller, EVENT_READ=1)
     )
     with pytest.raises(candidate.FixtureNotReady) as caught:
-        candidate._terminal_stage(8, SimpleNamespace(poll=lambda: 126), uuid4(), {}, 2)
+        child = cast(subprocess.Popen[bytes], SimpleNamespace(poll=lambda: 126))
+        candidate._terminal_stage(8, child, uuid4(), {}, 2)
     assert caught.value.child_exit == 126

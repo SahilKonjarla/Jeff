@@ -40,7 +40,7 @@ def _manifest() -> NativePtyManifest:
     )
 
 
-def test_review_binds_artifact_signing_identity_and_session():
+def test_review_binds_artifact_signing_identity_and_session() -> None:
     manifest = _manifest()
     assert NativePtyManifest.model_validate_json(manifest.model_dump_json()) == manifest
     for change in (
@@ -74,12 +74,12 @@ def test_review_binds_artifact_signing_identity_and_session():
         {"kind": "interactive_pty_v1"},
     ],
 )
-def test_native_review_refuses_broader_grants(scope):
+def test_native_review_refuses_broader_grants(scope: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         NativePtyManifest.model_validate(_manifest().model_dump() | scope)
 
 
-def test_review_serializes_only_the_complete_fixed_environment():
+def test_review_serializes_only_the_complete_fixed_environment() -> None:
     manifest = _manifest()
     context = manifest.model_dump(mode="json")["launch_context"]
     assert context == {
@@ -95,7 +95,7 @@ def test_review_serializes_only_the_complete_fixed_environment():
         NativePtyLaunchContext.model_validate(context | {"working_directory": "/other"})
 
 
-def test_old_native_review_digest_is_readable_but_not_a_new_proposal():
+def test_old_native_review_digest_is_readable_but_not_a_new_proposal() -> None:
     payload = _manifest().model_dump(mode="json", exclude={"launch_context"})
     old = NativePtyManifest.model_validate(payload)
     assert old.launch_context is None and old.digest == fingerprint(payload)
@@ -112,7 +112,7 @@ def test_old_native_review_digest_is_readable_but_not_a_new_proposal():
 
 
 @pytest.mark.parametrize("legacy", [False, True])
-def test_preclaim_refuses_changed_or_unbound_workspace(legacy):
+def test_preclaim_refuses_changed_or_unbound_workspace(legacy: bool) -> None:
     manifest = _manifest()
     if legacy:
         manifest = manifest.model_copy(update={"launch_context": None})
@@ -137,7 +137,7 @@ def test_preclaim_refuses_changed_or_unbound_workspace(legacy):
     )
     operations = []
 
-    def review(operation, *, deadline):
+    def review(operation: PtyAuthorityOperation, *, deadline: float) -> PtyAuthorityResult:
         operations.append(operation.operation)
         assert operation.operation == "show"
         return PtyAuthorityResult(record=record)
@@ -161,6 +161,6 @@ def test_preclaim_refuses_changed_or_unbound_workspace(legacy):
     assert operations == ["show"]
 
 
-def test_native_helper_is_not_a_valid_docker_pty_program():
+def test_native_helper_is_not_a_valid_docker_pty_program() -> None:
     with pytest.raises(ValidationError):
         PtyGrant(job_manifest_digest="a" * 64, pty_backend_digest="b" * 64, argv=("jeff-pty",))

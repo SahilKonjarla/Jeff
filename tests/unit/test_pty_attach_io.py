@@ -41,7 +41,7 @@ def test_bootstrap_uses_only_guard_stderr_and_control_input(
         writes.append(fd)
         return len(data) - int(fault == "partial")
 
-    def verify(capture, deadline_ms: int) -> None:
+    def verify(capture: attachment.InteractiveCapture, deadline_ms: int) -> None:
         assert capture is original and deadline_ms == 200
         if fault == "unverified":
             raise OSError("synthetic unverified guard")

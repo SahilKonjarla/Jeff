@@ -21,6 +21,7 @@ import termios
 import time
 import tty
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 _REVIEW = Path("/opt/jeff/pty_review.json")
@@ -218,7 +219,7 @@ def _terminal_stage(
     master: int,
     child: subprocess.Popen[bytes],
     session: UUID,
-    grant: dict,
+    grant: dict[str, Any],
     deadline: float,
 ) -> int:
     sequence = input_bytes = resizes = output_bytes = 0

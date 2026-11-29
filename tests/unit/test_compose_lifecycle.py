@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from jeff.application.compose_lifecycle import (
     ResourceIdentity,
+    ServiceAction,
     ServiceAttempt,
     ServiceEvent,
     ServiceResources,
@@ -38,7 +39,7 @@ def _start() -> ServiceStart:
     )
 
 
-def _attempt(manifest: ServiceStart | ServiceStop, reviewed: str | None = None) -> ServiceAttempt:
+def _attempt(manifest: ServiceAction, reviewed: str | None = None) -> ServiceAttempt:
     return ServiceAttempt(
         manifest=manifest,
         reviewed_digest=reviewed or manifest.digest,

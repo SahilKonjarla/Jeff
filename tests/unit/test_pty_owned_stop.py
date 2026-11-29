@@ -1,7 +1,10 @@
 """Exact PTY stop ordering with a fake transport and journal; no Docker calls."""
 
+from typing import cast
+
 import pytest
 
+from jeff.application.execution import DockerLifecycleBackend
 from jeff.infrastructure.runtime_execution.cleanup import _stop_remove_exact_pty
 from jeff.infrastructure.runtime_execution.policy import inspect_exact_owned
 
@@ -18,16 +21,19 @@ from jeff.infrastructure.runtime_execution.policy import inspect_exact_owned
         ("finish_ack", ["remove", "engine", "absent", "engine", "confirmed"]),
     ],
 )
-def test_stop_and_remove_original_only_after_durable_intent(fault, tail):
+def test_stop_and_remove_original_only_after_durable_intent(
+    fault: str | None,
+    tail: list[str],
+) -> None:
     endpoint, cid, created = "unix:///fixture/docker.sock", "a" * 64, "synthetic-birth"
     labels = {"jeff.job": "fixture-job"}
     calls = []
     running = True
 
-    def check_engine():
+    def check_engine() -> None:
         calls.append("engine")
 
-    def inspect():
+    def inspect() -> dict[str, object]:
         calls.append("inspect")
         return {
             "Id": cid,
@@ -36,21 +42,21 @@ def test_stop_and_remove_original_only_after_durable_intent(fault, tail):
             "State": {"Running": running, "Status": "running" if running else "exited"},
         }
 
-    def inspect_owned():
+    def inspect_owned() -> dict[str, object]:
         return inspect_exact_owned(cid, created, labels, check_engine=check_engine, inspect=inspect)
 
-    def journal_intent():
+    def journal_intent() -> None:
         calls.append("intent")
         if fault == "journal_ack":
             raise OSError("synthetic lost commit acknowledgement")
 
-    def journal_confirmation():
+    def journal_confirmation() -> None:
         calls.append("confirmed")
         if fault == "finish_ack":
             raise OSError("synthetic lost terminal acknowledgement")
 
     class Backend:
-        def stop(self, target, identifier, *, deadline):
+        def stop(self, target: str, identifier: str, *, deadline: float) -> None:
             nonlocal running
             assert (target, identifier, deadline) == (endpoint, cid, 10)
             calls.append("stop")
@@ -58,19 +64,19 @@ def test_stop_and_remove_original_only_after_durable_intent(fault, tail):
             if fault == "stop_ack":
                 raise OSError("synthetic lost stop acknowledgement")
 
-        def remove(self, target, identifier, *, deadline):
+        def remove(self, target: str, identifier: str, *, deadline: float) -> None:
             assert (target, identifier, deadline) == (endpoint, cid, 10) and not running
             calls.append("remove")
             if fault == "remove_ack":
                 raise OSError("synthetic lost remove acknowledgement")
 
-        def absent(self, target, identifier, *, deadline):
+        def absent(self, target: str, identifier: str, *, deadline: float) -> bool:
             assert (target, identifier, deadline) == (endpoint, cid, 10)
             calls.append("absent")
             return fault != "not_absent"
 
     confirmed = _stop_remove_exact_pty(
-        Backend(),
+        cast(DockerLifecycleBackend, Backend()),
         endpoint=endpoint,
         container_id=cid,
         deadline=10,

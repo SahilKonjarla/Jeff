@@ -14,26 +14,26 @@ _READY = TerminalOutput("pty fixture ready\n")
 
 
 class Lane:
-    def __init__(self, *events, partial=False):
+    def __init__(self, *events: TerminalOutput | TerminalEnd | None, partial: bool = False) -> None:
         self.events = deque(events)
-        self.frames = []
-        self.stops = []
+        self.frames: list[bytes] = []
+        self.stops: list[PtyRequest] = []
         self.partial = partial
 
-    def receive(self, *, deadline_ms):
+    def receive(self, *, deadline_ms: int) -> TerminalOutput | TerminalEnd | None:
         assert deadline_ms == 200
         return self.events.popleft()
 
-    def send_frame(self, frame, *, deadline_ms):
+    def send_frame(self, frame: bytes, *, deadline_ms: int) -> int:
         self.frames.append(frame)
         return len(frame) - int(self.partial)
 
-    def cancel(self, request, *, deadline_ms):
+    def cancel(self, request: PtyRequest, *, deadline_ms: int) -> TerminalEnd:
         self.stops.append(request)
         return TerminalEnd("cancelled")
 
 
-def test_ready_then_typed_input_and_owned_stop():
+def test_ready_then_typed_input_and_owned_stop() -> None:
     session = _admit(_pending())
     lane = Lane(_READY)
     worker = PtyWorkerSession.open(session, lane, clock_ms=lambda: 101, deadline_ms=200)
@@ -49,14 +49,14 @@ def test_ready_then_typed_input_and_owned_stop():
 
 
 @pytest.mark.parametrize("first", [None, TerminalOutput("unexpected\n"), TerminalEnd("unknown")])
-def test_open_refuses_unconfirmed_ready(first):
+def test_open_refuses_unconfirmed_ready(first: TerminalOutput | TerminalEnd | None) -> None:
     with pytest.raises(ValueError, match="readiness not confirmed"):
         PtyWorkerSession.open(
             _admit(_pending()), Lane(first), clock_ms=lambda: 101, deadline_ms=200
         )
 
 
-def test_short_write_seals_session_without_replay():
+def test_short_write_seals_session_without_replay() -> None:
     session = _admit(_pending())
     lane = Lane(_READY, partial=True)
     worker = PtyWorkerSession.open(session, lane, clock_ms=lambda: 101, deadline_ms=200)

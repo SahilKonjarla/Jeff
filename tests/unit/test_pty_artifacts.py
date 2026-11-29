@@ -14,7 +14,11 @@ from jeff.infrastructure.runtime_execution import guard_artifacts
 @pytest.mark.parametrize(
     "fault", [None, "digest", "platform", "missing", "changed", "mode", "symlink"]
 )
-def test_every_installed_guest_artifact_must_match(tmp_path, monkeypatch, fault):
+def test_every_installed_guest_artifact_must_match(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str | None,
+) -> None:
     pins = []
     paths = []
     for name, executable in (("guest.py", False), ("fixture.py", False), ("child", True)):
@@ -50,7 +54,7 @@ def test_every_installed_guest_artifact_must_match(tmp_path, monkeypatch, fault)
             guard_artifacts.pty_artifact_paths(platform, digest, deadline=deadline)
 
 
-def test_proof_bytes_are_present_and_declared_as_package_data():
+def test_proof_bytes_are_present_and_declared_as_package_data() -> None:
     root = Path(__file__).resolve().parents[2]
     settings = tomllib.loads((root / "pyproject.toml").read_text())
     declared = settings["tool"]["setuptools"]["package-data"][

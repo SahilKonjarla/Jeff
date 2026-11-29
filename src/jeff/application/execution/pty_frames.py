@@ -52,7 +52,7 @@ def pty_payload_length(header: bytes) -> int:
         or not ((kind == 1 and 1 <= length <= _MAX_PAYLOAD) or (kind == 2 and length == _SIZE.size))
     ):
         raise PtyFrameFault("Invalid PTY header.")
-    return length
+    return int(length)
 
 
 def decode_pty_frame(frame: bytes) -> PtyRequest:

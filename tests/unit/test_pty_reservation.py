@@ -4,25 +4,31 @@ import asyncio
 import threading
 import time
 from types import SimpleNamespace
+from typing import Never, cast
 
 import pytest
 from test_pty_session import _pending
 
+from jeff.application.dispatch import ProjectDispatcher
 from jeff.application.execution.pty_terminal import TerminalOutput
 from jeff.application.runtime import ControlFault
 from jeff.infrastructure.runtime_dispatch import RuntimeDispatcher
 from jeff.infrastructure.runtime_ipc.pty_session import PtySessionRequest
-from jeff.infrastructure.runtime_pty_reservation import PtyLaunchRefused, PtyReservation
+from jeff.infrastructure.runtime_pty_reservation import (
+    OwnedPtyLifetime,
+    PtyLaunchRefused,
+    PtyReservation,
+)
 
 
 @pytest.mark.parametrize("confirmed", [True, False])
-def test_reserved_dispatcher_worker_keeps_session_and_counts_shutdown(confirmed):
-    dispatcher = RuntimeDispatcher(SimpleNamespace())
+def test_reserved_dispatcher_worker_keeps_session_and_counts_shutdown(confirmed: bool) -> None:
+    dispatcher = RuntimeDispatcher(cast(ProjectDispatcher, SimpleNamespace()))
     owner_thread = None
     closed = threading.Event()
     pending = _pending()
 
-    def open_session(deadline):
+    def open_session(deadline: float) -> OwnedPtyLifetime:
         nonlocal owner_thread
         owner_thread = threading.get_ident()
         session = pending.admit(
@@ -32,17 +38,20 @@ def test_reserved_dispatcher_worker_keeps_session_and_counts_shutdown(confirmed)
             now_ms=time.monotonic_ns() // 1_000_000,
         )
 
-        def receive(*, deadline_ms):
+        def receive(*, deadline_ms: int) -> TerminalOutput:
             assert threading.get_ident() == owner_thread
             return TerminalOutput("pty fixture ready\n")
 
-        def close(*, deadline):
+        def close(*, deadline: float) -> bool:
             assert threading.get_ident() == owner_thread
             closed.set()
             return confirmed
 
-        return SimpleNamespace(
-            attachment=SimpleNamespace(session=session, receive=receive), close=close
+        return cast(
+            OwnedPtyLifetime,
+            SimpleNamespace(
+                attachment=SimpleNamespace(session=session, receive=receive), close=close
+            ),
         )
 
     dispatcher.start()
@@ -71,8 +80,8 @@ def test_reserved_dispatcher_worker_keeps_session_and_counts_shutdown(confirmed)
     assert dispatcher.shutdown_confirmed is confirmed
 
 
-def test_positive_prelaunch_refusal_does_not_quarantine_dispatcher():
-    def refuse(deadline):
+def test_positive_prelaunch_refusal_does_not_quarantine_dispatcher() -> None:
+    def refuse(deadline: float) -> Never:
         raise PtyLaunchRefused
 
     reservation = PtyReservation(refuse, time.monotonic() + 1)

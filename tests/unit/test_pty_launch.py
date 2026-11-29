@@ -1,6 +1,8 @@
 """Interactive controller sequencing; no Docker process or real PostgreSQL writer."""
 
+from collections.abc import Callable
 from types import SimpleNamespace
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -9,14 +11,17 @@ from test_pty_session import _pending
 
 from jeff.application.execution.guard_execution import GuardedExecutionManifest
 from jeff.application.execution.pty_authority import (
+    PtyAuthorityOperation,
     PtyAuthorityRecord,
     PtyAuthorityResult,
     PtyManifest,
 )
-from jeff.application.execution.pty_session import PtyCancel, PtyInput, PtyRequest
+from jeff.application.execution.pty_session import PtyCancel, PtyGrant, PtyInput, PtyRequest
 from jeff.domain.execution import AuthorityState
 from jeff.infrastructure.runtime_execution import pty_launch as launch
+from jeff.infrastructure.runtime_execution.pty_attach_io import InteractiveCapture
 from jeff.infrastructure.runtime_execution.pty_bootstrap import _CHALLENGE, _HANDOFF
+from jeff.infrastructure.runtime_execution.pty_launch import InteractiveLaunchBackend
 
 guarded = _guarded_fixture
 
@@ -48,6 +53,7 @@ def test_only_confirmed_claim_and_intent_open_interactive_capture(
     fault: str | None,
 ) -> None:
     pending = _pending()
+    assert isinstance(pending.grant, PtyGrant)
     project = uuid4() if fault == "job_scope" else guarded.profile.project_id
     approval, claim = uuid4(), uuid4()
     root = guarded.profile.canonical_root
@@ -95,7 +101,9 @@ def test_only_confirmed_claim_and_intent_open_interactive_capture(
     challenge = _CHALLENGE.pack(b"JPQ1", b"c" * 32)
 
     class Store:
-        def pty_authority(self, operation, *, deadline):
+        def pty_authority(
+            self, operation: PtyAuthorityOperation, *, deadline: float
+        ) -> PtyAuthorityResult:
             assert deadline == 0.2 and operation.approval_id == approval
             trace.append(operation.operation)
             if operation.operation == "show":
@@ -107,23 +115,32 @@ def test_only_confirmed_claim_and_intent_open_interactive_capture(
                 record=claimed, launch_claim=None if fault == "replay" else claim
             )
 
-        def record_launch_intent(self, result, *, deadline):
-            assert result.launch_claim == claim and deadline == 0.2
+        def record_launch_intent(self, claim: PtyAuthorityResult, *, deadline: float) -> None:
+            assert claim.launch_claim == claimed.claim_id and deadline == 0.2
             trace.append("intent")
             if fault == "intent_ack":
                 raise OSError("synthetic intent acknowledgement loss")
 
     class Backend:
-        def verify(self, action, binding, *, deadline):
+        def verify(
+            self, action: PtyManifest, binding: GuardedExecutionManifest, *, deadline: float
+        ) -> str:
             assert action == manifest and binding == job and deadline == 0.2
             trace.append("verify")
             return "a" * 64 if fault == "pin" else action.digest
 
-        def capture_slot(self):
+        def capture_slot(self) -> InteractiveCapture:
             trace.append("slot")
             return capture
 
-        def open_non_tty(self, observed, result, binding, *, deadline):
+        def open_non_tty(
+            self,
+            observed: InteractiveCapture,
+            result: PtyAuthorityResult,
+            binding: GuardedExecutionManifest,
+            *,
+            deadline: float,
+        ) -> None:
             assert (
                 observed is capture
                 and result.launch_claim == claim
@@ -134,13 +151,27 @@ def test_only_confirmed_claim_and_intent_open_interactive_capture(
             if fault == "open":
                 raise OSError("synthetic open acknowledgement loss")
 
-        def verify_attachment(self, observed, record, binding, *, deadline):
+        def verify_attachment(
+            self,
+            observed: InteractiveCapture,
+            record: PtyAuthorityRecord,
+            binding: GuardedExecutionManifest,
+            *,
+            deadline: float,
+        ) -> None:
             assert observed is capture and record == claimed and binding == job and deadline == 0.2
             trace.append("attachment")
             if fault == "attachment" or (fault == "stop_foreign" and "write" in trace):
                 raise OSError("synthetic foreign attachment")
 
-        def stop_owned(self, observed, record, binding, *, deadline):
+        def stop_owned(
+            self,
+            observed: InteractiveCapture,
+            record: PtyAuthorityRecord,
+            binding: GuardedExecutionManifest,
+            *,
+            deadline: float,
+        ) -> bool:
             assert observed is capture and record == claimed and binding == job and deadline == 0.2
             trace.append("stop")
             if fault == "stop_ack":
@@ -148,7 +179,13 @@ def test_only_confirmed_claim_and_intent_open_interactive_capture(
             return fault != "stop_unconfirmed"
 
     class BootstrapIO:
-        def __init__(self, observed, *, clock_ms, require_verified):
+        def __init__(
+            self,
+            observed: InteractiveCapture,
+            *,
+            clock_ms: Callable[[], int],
+            require_verified: Callable[[InteractiveCapture, int], None],
+        ) -> None:
             assert observed is capture and clock_ms() == 100
             self._verify = require_verified
 
@@ -165,7 +202,10 @@ def test_only_confirmed_claim_and_intent_open_interactive_capture(
 
     monkeypatch.setattr(launch, "CapturedPtyBootstrapIO", BootstrapIO)
     worker = launch.PtyLaunchController(
-        Store(), Backend(), pending.owner_instance_id, clock_ms=lambda: 100
+        Store(),
+        cast(InteractiveLaunchBackend, Backend()),
+        pending.owner_instance_id,
+        clock_ms=lambda: 100,
     )
     call = launch.PtyLaunchCall(
         request_id=uuid4(),
@@ -186,7 +226,7 @@ def test_only_confirmed_claim_and_intent_open_interactive_capture(
         "open": ["show", "verify", "claim", "intent", "slot", "open"],
         "attachment": ["show", "verify", "claim", "intent", "slot", "open", "attachment"],
     }.get(
-        fault,
+        fault or "",
         [
             "show",
             "verify",

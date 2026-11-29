@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from test_pty_session import _pending
 
 from jeff.application.execution.pty_frames import PtyFrameFault
+from jeff.application.execution.pty_session import PtyGrant
 from jeff.infrastructure.runtime_execution.pty_admission import (
     OneShotPtyAdmission,
     PtyApprovalEnvelope,
@@ -18,6 +19,7 @@ from jeff.infrastructure.runtime_execution.pty_guest_io import admit_guest_sessi
 @pytest.mark.parametrize("fault", [None, "claim", "challenge", "review", "session", "grant"])
 def test_interactive_claim_handoff_is_exact_and_single_use(fault: str | None) -> None:
     pending = _pending()
+    assert isinstance(pending.grant, PtyGrant)
     review = PtyApprovalEnvelope(
         action="interactive_pty_v1",
         approval_id=uuid4(),

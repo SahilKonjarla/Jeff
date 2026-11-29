@@ -3,7 +3,8 @@
 import time
 from collections import deque
 from pathlib import Path
-from uuid import uuid4
+from typing import Never, TypedDict
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -24,8 +25,16 @@ from jeff.infrastructure.runtime_ipc.pty_session import (
 from jeff.infrastructure.runtime_ipc.requests import RpcRequest
 
 
+class _ReviewScope(TypedDict):
+    request_id: UUID
+    project_id: UUID
+    canonical_root: Path
+    owner_instance_id: UUID
+    approval_id: UUID
+
+
 @pytest.mark.parametrize("action", [PtyCancel(), PtyInput(data=b"hello\n")])
-def test_wire_roundtrip_keeps_pty_action_typed(action):
+def test_wire_roundtrip_keeps_pty_action_typed(action: PtyCancel | PtyInput) -> None:
     session = uuid4()
     request = PtySessionRequest(
         operation="submit",
@@ -42,9 +51,9 @@ def test_wire_roundtrip_keeps_pty_action_typed(action):
         PtySessionRequest.model_validate(request.model_dump() | {"remaining_ms": 5001})
 
 
-def test_review_wire_cannot_consume_a_claim_or_target_another_owner():
+def test_review_wire_cannot_consume_a_claim_or_target_another_owner() -> None:
     owner = uuid4()
-    scope = dict(
+    scope = _ReviewScope(
         request_id=uuid4(),
         project_id=uuid4(),
         canonical_root=Path("/fixture"),
@@ -60,7 +69,7 @@ def test_review_wire_cannot_consume_a_claim_or_target_another_owner():
             PtyReviewRequest(expected_instance_id=instance, call=operation)
 
 
-def test_output_and_exit_cannot_be_confused():
+def test_output_and_exit_cannot_be_confused() -> None:
     assert PtySessionReply(outcome="exited", exit_code=0).exit_code == 0
     with pytest.raises(ValidationError):
         PtySessionReply(outcome="unknown", exit_code=0)
@@ -68,8 +77,8 @@ def test_output_and_exit_cannot_be_confused():
         PtySessionReply(outcome="output", text="\x1b[2J")
 
 
-def test_client_to_original_worker_dispatch_rejects_wrong_job_and_does_not_replay():
-    def clock():
+def test_client_to_original_worker_dispatch_rejects_wrong_job_and_does_not_replay() -> None:
+    def clock() -> int:
         return time.monotonic_ns() // 1000000
 
     pending = _pending()
@@ -77,20 +86,23 @@ def test_client_to_original_worker_dispatch_rejects_wrong_job_and_does_not_repla
         pending.grant.digest, owner=pending.owner_instance_id, job=pending.job_id, now_ms=clock()
     )
     events = deque([TerminalOutput("pty fixture ready\n")])
-    cancellations = []
+    cancellations: list[PtyRequest] = []
 
     class Lane:
-        def receive(self, *, deadline_ms):
+        def receive(self, *, deadline_ms: int) -> TerminalOutput:
             return events.popleft()
 
-        def cancel(self, request, *, deadline_ms):
+        def send_frame(self, frame: bytes, *, deadline_ms: int) -> Never:
+            pytest.fail("This session must not send input or resize frames.")
+
+        def cancel(self, request: PtyRequest, *, deadline_ms: int) -> TerminalEnd:
             cancellations.append(request)
             return TerminalEnd("cancelled")
 
     deadline = clock() + 500
     worker = PtyWorkerSession.open(session, Lane(), clock_ms=clock, deadline_ms=deadline)
 
-    def exchange(request, *, deadline):
+    def exchange(request: PtySessionRequest, *, deadline: float) -> PtySessionReply:
         wire = decode_message(request.model_dump_json().encode(), RpcRequest).root
         assert isinstance(wire, PtySessionRequest)
         return exchange_on_worker(worker, wire, deadline=deadline)

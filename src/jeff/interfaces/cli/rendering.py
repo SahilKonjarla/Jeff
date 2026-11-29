@@ -131,32 +131,32 @@ def render(
             if logs.stderr:
                 typer.echo(logs.stderr, err=True, nl=not logs.stderr.endswith("\n"))
     elif isinstance(result, ServiceCommandSuccess):
-        review = result.data
-        if isinstance(review, ServiceReview):
-            typer.echo(f"Approval: {review.approval_id} ({review.state})")
-            typer.echo(f"Job: {review.job_id}\nManifest SHA256: {review.digest}")
-            typer.echo(review.manifest.model_dump_json(indent=2))
+        service = result.data
+        if isinstance(service, ServiceReview):
+            typer.echo(f"Approval: {service.approval_id} ({service.state})")
+            typer.echo(f"Job: {service.job_id}\nManifest SHA256: {service.digest}")
+            typer.echo(service.manifest.model_dump_json(indent=2))
         else:
-            typer.echo(f"Service outcome: {review.outcome}")
-            if review.built_image is not None:
-                typer.echo(f"OCI image: {review.built_image.image_id}")
-                typer.echo(f"OCI manifest: {review.built_image.manifest_digest}")
+            typer.echo(f"Service outcome: {service.outcome}")
+            if service.built_image is not None:
+                typer.echo(f"OCI image: {service.built_image.image_id}")
+                typer.echo(f"OCI manifest: {service.built_image.manifest_digest}")
             if result.readiness == "ready":
                 typer.echo("Readiness: ready")
             elif result.readiness == "unconfirmed":
                 typer.echo("Readiness unconfirmed; service was left running.", err=True)
-            if review.health_relay is not None:
-                relay = review.health_relay
+            if service.health_relay is not None:
+                relay = service.health_relay
                 typer.echo(f"Health relay: http://{relay.host}:{relay.port}{relay.path}")
-            if review.build_failure_stage is not None:
-                typer.echo(f"Build stopped at: {review.build_failure_stage}", err=True)
-            if review.outcome in ("unknown", "container_removed"):
+            if service.build_failure_stage is not None:
+                typer.echo(f"Build stopped at: {service.build_failure_stage}", err=True)
+            if service.outcome in ("unknown", "container_removed"):
                 message = (
                     "Network removal unconfirmed"
-                    if review.outcome == "container_removed"
+                    if service.outcome == "container_removed"
                     else "Outcome unknown"
                 )
-                typer.echo(f"{message}; do not replay. Request: {review.request_id}", err=True)
+                typer.echo(f"{message}; do not replay. Request: {service.request_id}", err=True)
     elif isinstance(result, ComposeStatusSuccess):
         health = result.data.health
         states = (

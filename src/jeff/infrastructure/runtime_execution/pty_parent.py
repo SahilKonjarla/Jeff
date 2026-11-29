@@ -67,9 +67,10 @@ def run_pty_parent(
     bridge._require_worker()
     initial = bridge.session
     anchor = initial.admitted_at_ms
-    last = initial.observed_at_ms
-    if initial.stage != "active" or anchor is None or last is None:
+    observed = initial.observed_at_ms
+    if initial.stage != "active" or anchor is None or observed is None:
         raise ValueError("PTY parent requires an admitted session.")
+    last: int = observed
     deadline = anchor + initial.grant.lifetime_ms
     line = bytearray()
     total = 0

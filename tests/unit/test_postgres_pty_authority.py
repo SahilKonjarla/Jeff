@@ -4,7 +4,8 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from uuid import uuid4
+from typing import cast
+from uuid import UUID, uuid4
 
 import pytest
 from test_native_pty import _manifest as _native_manifest
@@ -14,11 +15,12 @@ from test_pty_session import _pending
 from jeff.application.execution import ReviewFault
 from jeff.application.execution.pty_authority import (
     PtyAuthorityOperation,
+    PtyAuthorityResult,
     PtyContainerBirth,
     PtyManifest,
 )
 from jeff.application.execution.pty_frames import PtyFrameFault
-from jeff.application.execution.pty_session import PtySession
+from jeff.application.execution.pty_session import PtyGrant, PtySession
 from jeff.application.storage import StorageFault
 from jeff.infrastructure.postgres_execution import find_authority, find_service_authority
 from jeff.infrastructure.postgres_pty_authority import (
@@ -27,7 +29,7 @@ from jeff.infrastructure.postgres_pty_authority import (
     record_launch_intent,
     record_native_control,
 )
-from jeff.infrastructure.postgres_storage import PostgresStorage
+from jeff.infrastructure.postgres_storage import Connection, PostgresStorage
 from jeff.infrastructure.runtime_execution.pty_admission import (
     OneShotPtyAdmission,
     PtyHandoffIssuer,
@@ -45,6 +47,7 @@ def test_interactive_handoff_requires_the_first_acknowledged_commit(
     db = _Database()
     owner, project = uuid4(), uuid4()
     pending = _pending()
+    assert isinstance(pending.grant, PtyGrant)
     manifest = PtyManifest(
         kind="interactive_pty_v1",
         project_id=project,
@@ -54,7 +57,7 @@ def test_interactive_handoff_requires_the_first_acknowledged_commit(
     )
     lose_commit = False
 
-    def forbidden() -> _Database:
+    def forbidden() -> Connection:
         raise AssertionError("No PostgreSQL connection")
 
     @contextmanager
@@ -68,7 +71,13 @@ def test_interactive_handoff_requires_the_first_acknowledged_commit(
     monkeypatch.setattr(store, "_transaction", transaction)
     deadline = time.monotonic() + 5
 
-    def operation(name, *, approval=None, action=None, digest=None):
+    def operation(
+        name: str,
+        *,
+        approval: UUID | None = None,
+        action: PtyManifest | None = None,
+        digest: str | None = None,
+    ) -> PtyAuthorityOperation:
         return PtyAuthorityOperation.model_validate(
             dict(
                 operation=name,
@@ -89,7 +98,7 @@ def test_interactive_handoff_requires_the_first_acknowledged_commit(
     assert proposed.launch_claim is None
     for finder in (find_authority, find_service_authority):
         with pytest.raises(ReviewFault, match="execution_not_found"):
-            finder(db, approval)
+            finder(cast(Connection, db), approval)
     with pytest.raises(ReviewFault, match="execution_target_mismatch"):
         pty_authority(
             store, operation("approve", approval=approval, digest="0" * 64), deadline=deadline
@@ -116,7 +125,9 @@ def test_interactive_handoff_requires_the_first_acknowledged_commit(
         elif fault == "job_changed":
             from jeff.infrastructure.postgres_execution import save_authority
 
-            save_authority(db, fresh.record.model_copy(update={"job_id": uuid4()}))
+            save_authority(
+                cast(Connection, db), fresh.record.model_copy(update={"job_id": uuid4()})
+            )
             with pytest.raises(ReviewFault, match="execution_conflict"):
                 record_launch_intent(store, fresh, deadline=deadline)
         elif fault == "intent_ack":
@@ -215,7 +226,10 @@ def test_interactive_handoff_requires_the_first_acknowledged_commit(
 
 
 @pytest.mark.parametrize("cancel", [False, True])
-def test_native_journal_commits_exact_child_without_docker_handoff(monkeypatch, cancel):
+def test_native_journal_commits_exact_child_without_docker_handoff(
+    monkeypatch: pytest.MonkeyPatch,
+    cancel: bool,
+) -> None:
     db = _Database()
     owner = uuid4()
     manifest = _native_manifest().model_copy(update={"canonical_root": Path("/fixture")})
@@ -223,7 +237,7 @@ def test_native_journal_commits_exact_child_without_docker_handoff(monkeypatch, 
     monkeypatch.setattr(store, "_transaction", db.transaction)
     deadline = time.monotonic() + 5
 
-    def call(op, **fields):
+    def call(op: str, **fields: object) -> PtyAuthorityResult:
         return pty_authority(
             store,
             PtyAuthorityOperation.model_validate(

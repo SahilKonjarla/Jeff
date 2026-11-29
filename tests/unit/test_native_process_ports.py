@@ -50,7 +50,7 @@ def test_attribution_excludes_unrelated_and_counts_changed_identity(
             return 0, f"p{pid}\0\nfcwd\0n{cwd}\0\n".encode()
         return 0, _listener(pid, 8000 + pid)
 
-    monkeypatch.setattr(native.sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(native, "_query", query)
     reply = native.read_process_ports(Project(uuid4(), Path("/project")), time.monotonic() + 5)
     assert isinstance(reply, ProcessPortsSuccess)
@@ -103,7 +103,7 @@ def test_process_list_excludes_outside_and_counts_missing_or_changed_evidence(
             return 0, f"{os.geteuid()} Fri Nov 21 11:00:00 2025\n".encode()
         return 0, cwd(pid, "/outside" if pid == 43 else "/project")
 
-    monkeypatch.setattr(native.sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(native, "_query", query)
     reply = native.read_process_list(Project(uuid4(), Path("/project")), time.monotonic() + 5)
     assert isinstance(reply, ProcessListSuccess)
