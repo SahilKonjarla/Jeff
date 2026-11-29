@@ -80,9 +80,9 @@ def _verify_layout(
 
 def verify_image_layout(
     exported: Mapping[str, bytes], *, platform: str, deadline: float,
-    expected_image_id: str | None = None,
+    expected_image_id: str | None = None, prune_docker_save_blobs: bool = False,
 ) -> tuple[VerifiedLocalBase, str]:
-    if len(exported) > 72:
+    if len(exported) > 72 or (prune_docker_save_blobs and expected_image_id is None):
         raise _invalid()
     files = dict(exported)
     if (
@@ -172,8 +172,20 @@ def verify_image_layout(
             observed = hashlib.sha256(data).hexdigest()
         if remaining < 0 or diff_id != f"sha256:{observed}":
             raise _invalid()
-    if used != files.keys():
-        raise _invalid()
+    extras = files.keys() - used
+    if extras:
+        if not prune_docker_save_blobs:
+            raise _invalid()
+        for path in extras:
+            if time.monotonic() >= deadline:
+                raise DockerBackendFault("docker_timeout")
+            if (
+                re.fullmatch(r"blobs/sha256/[0-9a-f]{64}", path) is None
+                or hashlib.sha256(files[path]).hexdigest() != path.removeprefix("blobs/sha256/")
+            ):
+                raise _invalid()
+        # Stage only the graph of the verified, selected image. Never forward extras.
+        files = {path: files[path] for path in sorted(used)}
     return VerifiedLocalBase(MappingProxyType(files), manifest_digest), config_digest
 
 

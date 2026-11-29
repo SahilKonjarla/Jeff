@@ -9,7 +9,7 @@ from uuid import UUID
 
 from jeff.application.compose_lifecycle import ServiceLifecycleSettings
 from jeff.application.compose_service_commands import ServiceCommands, ServiceReviewJournal
-from jeff.application.compose_service_worker import ServiceWorker
+from jeff.application.compose_service_worker import ReviewedServiceBuilder, ServiceWorker
 from jeff.application.execution import DockerBackendFault
 from jeff.infrastructure.docker_cli.service_health import DockerServiceHealthProbe
 from jeff.infrastructure.docker_cli.service_lifecycle import DockerFixtureService
@@ -56,6 +56,7 @@ def compose_service_lifecycle(
     owner: UUID,
     *,
     deadline: float,
+    builder: ReviewedServiceBuilder | None = None,
 ) -> ComposedServiceLifecycle | None:
     """Validate local inputs only. No Docker query, listener, or database migration."""
     if settings is None:
@@ -67,17 +68,29 @@ def compose_service_lifecycle(
         )
         if probe.identity != settings.binary:
             raise DockerBackendFault("docker_unsafe_configuration")
+        source = settings.fixture_source.encode("utf-8")
         backend = DockerFixtureService(
             probe,
             settings.start.target,
-            settings.fixture_source.encode("utf-8"),
+            source,
             configured_start=settings.start,
             pull_registry_digest=settings.pull_registry_digest,
         )
+        if settings.build_vm_artifacts is not None:
+            from jeff.infrastructure.docker_cli.vm_buildkit import VerifiedVMBuildKit
+
+            root = settings.build_vm_artifacts
+            if builder is not None or any(
+                root == path or root.is_relative_to(path) or path.is_relative_to(root)
+                for path in (settings.home, settings.config, settings.start.target.root)
+            ):
+                raise DockerBackendFault("docker_unsafe_configuration")
+            _safe_ancestors(root, deadline=deadline)
+            builder = VerifiedVMBuildKit(probe, settings.start, source, root)
     except (OSError, UnicodeError):
         raise DockerBackendFault("docker_unsafe_configuration") from None
     relays = LoopbackServiceRelays(owner, probe)
-    worker = ServiceWorker(journal, backend, owner, relays=relays)
+    worker = ServiceWorker(journal, backend, owner, relays=relays, builder=builder)
     commands = ServiceCommands(
         journal, backend, worker, settings.start, owner,
         pull_registry_digest=settings.pull_registry_digest,

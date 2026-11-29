@@ -10,12 +10,15 @@ from uuid import UUID, uuid4
 import pytest
 
 from jeff.application.compose_lifecycle import (
+    BuiltServiceImage,
     ServiceAction,
     ServiceAuthorityOperation,
     ServiceAuthorityRecord,
     ServiceEvent,
 )
+from jeff.application.compose_service_build import FixtureBuildAdapter
 from jeff.application.execution import ReviewFault
+from jeff.application.storage import StorageFault
 from jeff.infrastructure.postgres_execution import find_authority
 from jeff.infrastructure.postgres_service_lifecycle import _attempt
 from jeff.infrastructure.postgres_storage import PostgresStorage
@@ -108,7 +111,7 @@ class _Database:
             raise
 
 
-@pytest.mark.parametrize("terminal", ["running", "unknown"])
+@pytest.mark.parametrize("terminal", ["running", "unknown", "built"])
 def test_service_claim_and_terminal_facts_share_writer_transaction(
     terminal: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -142,6 +145,29 @@ def test_service_claim_and_terminal_facts_share_writer_transaction(
         assert isinstance(fresh.launch_claim, UUID)
         assert replay.record == fresh.record and replay.launch_claim is None
         return fresh.record
+
+    if terminal == "built":
+        action = FixtureBuildAdapter(_start(), b"fixture", worker_digest="c" * 64).manifest()
+        db.removal_schema_ready = False
+        with pytest.raises(StorageFault) as not_ready:
+            claim(action)
+        assert not_ready.value.code == "storage_unrecognized"
+        db.removal_schema_ready = True
+        attempt = _attempt(claim(action))
+        output = BuiltServiceImage(image_id="sha256:" + "a" * 64, platform=action.platform)
+        with pytest.raises(ReviewFault):
+            storage.record_service(attempt, ServiceEvent(phase="built", built_image=output), deadline=deadline)
+        storage.record_service(attempt, ServiceEvent(phase="intent"), deadline=deadline)
+        with pytest.raises(ReviewFault):
+            storage.record_service(attempt, ServiceEvent(phase="built", built_image=output), deadline=deadline)
+        terminal_event = ServiceEvent(
+            phase="built", built_image=output.model_copy(update={"manifest_digest": "sha256:" + "b" * 64}),
+        )
+        storage.record_service(attempt, terminal_event, deadline=deadline)
+        assert db.attempts[attempt.job_id][-1] == "built" and len(db.events[attempt.job_id]) == 2
+        with pytest.raises(ReviewFault):
+            storage.record_service(attempt, terminal_event, deadline=deadline)
+        return
 
     record = claim(_start())
     start = _attempt(record)

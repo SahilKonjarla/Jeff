@@ -8,6 +8,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictInt,
     StringConstraints,
     field_validator,
@@ -20,7 +21,11 @@ from jeff.domain.execution import AuthorityState, fingerprint, public_text
 
 Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 ImageID = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
-Phase = Literal["intent", "created", "running", "stopped", "removed", "container_removed", "acquired", "unknown"]
+Phase = Literal["intent", "created", "running", "stopped", "removed", "container_removed", "acquired", "built", "unknown"]
+BuildFailureStage = Literal[
+    "base_export", "base_verify", "vm_stage", "vm_boot", "guest_setup", "guest_worker",
+    "guest_build", "guest_export", "output_verify", "archive_retain",
+]
 
 
 class _Fact(BaseModel):
@@ -108,12 +113,13 @@ class ServiceLifecycleSettings(_Fact):
     config: Path
     home: Path
     pull_registry_digest: ImageID | None = None
+    build_vm_artifacts: Path | None = Field(default=None, exclude_if=lambda value: value is None)
     fixture_source: str = Field(min_length=1, max_length=8192, repr=False)
 
-    @field_validator("config", "home")
+    @field_validator("config", "home", "build_vm_artifacts")
     @classmethod
-    def absolute(cls, value: Path) -> Path:
-        if not value.is_absolute() or ".." in value.parts:
+    def absolute(cls, value: Path | None) -> Path | None:
+        if value is not None and (not value.is_absolute() or ".." in value.parts):
             raise ValueError("Private Docker paths must be absolute.")
         return value
 
@@ -173,8 +179,34 @@ class ServiceRemove(_ExistingService):
         )
 
 
+class ServiceBuild(_Fact):
+    """Review binds the exact worker as well as the local base and generated context."""
+
+    action: Literal["build"] = "build"
+    target: ServiceTarget
+    configuration_digest: Digest
+    base_image_id: ImageID
+    platform: Literal["linux/arm64", "linux/amd64"]
+    context_digest: Digest
+    worker_digest: Digest
+    no_cache: StrictBool = False
+
+    @property
+    def digest(self) -> str:
+        return fingerprint(self.model_dump(mode="json"))
+
+
+class BuiltServiceImage(_Fact):
+    image_id: ImageID
+    platform: Literal["linux/arm64", "linux/amd64"]
+    manifest_digest: ImageID | None = None
+
+
 ExistingServiceAction = ServiceStop | ServiceRestart | ServiceRemove
-ServiceAction = Annotated[ServiceStart | ExistingServiceAction | ServiceImagePull, Field(discriminator="action")]
+ServiceAction = Annotated[
+    ServiceStart | ExistingServiceAction | ServiceImagePull | ServiceBuild,
+    Field(discriminator="action"),
+]
 
 
 class ServiceAuthorityOperation(_Fact):
@@ -272,7 +304,7 @@ class ServiceAttempt(_Fact):
     @property
     def relay_job_id(self) -> UUID:
         return (
-            self.job_id if isinstance(self.manifest, (ServiceStart, ServiceImagePull))
+            self.job_id if isinstance(self.manifest, (ServiceStart, ServiceImagePull, ServiceBuild))
             else self.manifest.start_job_id
         )
 
@@ -280,6 +312,8 @@ class ServiceAttempt(_Fact):
 class ServiceEvent(_Fact):
     phase: Phase
     resources: ServiceResources | None = None
+    built_image: BuiltServiceImage | None = Field(default=None, exclude_if=lambda v: v is None)
+    build_failure_stage: BuildFailureStage | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 def append_service_event(
@@ -290,7 +324,7 @@ def append_service_event(
         raise ValueError("Service attempt does not match its review or is already complete.")
     previous: Phase | None = None
     manifest = attempt.manifest
-    resources = None if isinstance(manifest, (ServiceStart, ServiceImagePull)) else manifest.resources
+    resources = None if isinstance(manifest, (ServiceStart, ServiceImagePull, ServiceBuild)) else manifest.resources
     for observation in (*history, event):
         phase = observation.phase
         if previous is None:
@@ -299,7 +333,8 @@ def append_service_event(
             next_phase: Phase = (
                 "created" if isinstance(manifest, ServiceStart)
                 else "running" if isinstance(manifest, ServiceRestart)
-                else "acquired" if isinstance(manifest, ServiceImagePull) else "stopped"
+                else "acquired" if isinstance(manifest, ServiceImagePull)
+                else "built" if isinstance(manifest, ServiceBuild) else "stopped"
             )
             allowed = (
                 ("removed", "container_removed", "unknown") if isinstance(manifest, ServiceRemove)
@@ -311,6 +346,20 @@ def append_service_event(
             allowed = ()
         if phase not in allowed:
             raise ValueError("Invalid service journal transition; do not replay an attempt.")
+        if observation.build_failure_stage is not None and (
+            not isinstance(manifest, ServiceBuild) or phase != "unknown"
+        ):
+            raise ValueError("Only an uncertain build may record a build failure stage.")
+        if phase == "built":
+            if (
+                not isinstance(manifest, ServiceBuild) or observation.built_image is None
+                or observation.built_image.platform != manifest.platform
+                or observation.built_image.manifest_digest is None
+                or observation.built_image.image_id == manifest.base_image_id
+            ):
+                raise ValueError("Build completion requires a verified output manifest and image identity.")
+        elif observation.built_image is not None:
+            raise ValueError("Only build completion may assert an output image.")
         if phase == "created":
             if observation.resources is None:
                 raise ValueError("Creation requires exact observed resource identities.")

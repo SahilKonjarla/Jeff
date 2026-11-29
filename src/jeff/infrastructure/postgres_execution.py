@@ -8,6 +8,7 @@ from jeff.application.compose_lifecycle import (
     ServiceAction,
     ServiceAuthorityOperation,
     ServiceAuthorityRecord,
+    ServiceBuild,
     ServiceImagePull,
     ServiceStart,
 )
@@ -197,9 +198,13 @@ def decide(
             ):
                 raise ReviewFault("execution_outcome_unknown")
             if isinstance(record, ServiceAuthorityRecord):
-                from .postgres_service_lifecycle import require_pull_schema, validate_new_stop
+                from .postgres_service_lifecycle import (
+                    require_build_schema, require_pull_schema, validate_new_stop,
+                )
 
-                if isinstance(record.manifest, ServiceImagePull):
+                if isinstance(record.manifest, ServiceBuild):
+                    require_build_schema(connection)
+                elif isinstance(record.manifest, ServiceImagePull):
                     require_pull_schema(connection)
                 elif not isinstance(record.manifest, ServiceStart):
                     validate_new_stop(connection, record.manifest)

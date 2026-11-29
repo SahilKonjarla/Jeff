@@ -138,6 +138,9 @@ def render(
             typer.echo(review.manifest.model_dump_json(indent=2))
         else:
             typer.echo(f"Service outcome: {review.outcome}")
+            if review.built_image is not None:
+                typer.echo(f"OCI image: {review.built_image.image_id}")
+                typer.echo(f"OCI manifest: {review.built_image.manifest_digest}")
             if result.readiness == "ready":
                 typer.echo("Readiness: ready")
             elif result.readiness == "unconfirmed":
@@ -145,6 +148,8 @@ def render(
             if review.health_relay is not None:
                 relay = review.health_relay
                 typer.echo(f"Health relay: http://{relay.host}:{relay.port}{relay.path}")
+            if review.build_failure_stage is not None:
+                typer.echo(f"Build stopped at: {review.build_failure_stage}", err=True)
             if review.outcome in ("unknown", "container_removed"):
                 message = (
                     "Network removal unconfirmed" if review.outcome == "container_removed"

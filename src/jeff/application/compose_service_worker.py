@@ -8,11 +8,14 @@ from uuid import UUID
 from pydantic import Field, StrictBool, StrictInt, model_validator
 
 from jeff.application.compose_lifecycle import (
+    BuildFailureStage,
+    BuiltServiceImage,
     Digest,
     ServiceAction,
     ServiceAttempt,
     ServiceAuthorityOperation,
     ServiceAuthorityResult,
+    ServiceBuild,
     ServiceEvent,
     ServiceImagePull,
     ServiceRemove,
@@ -22,6 +25,7 @@ from jeff.application.compose_lifecycle import (
     ServiceStop,
     _Fact,
 )
+from jeff.application.compose_service_build import BuildStageFault
 from jeff.domain.execution import AuthorityState
 
 
@@ -44,7 +48,7 @@ class HealthRelayEndpoint(_Fact):
 
 
 RemovalOutcome = Literal["removed", "container_removed", "unknown"]
-ServiceOutcome = Literal["refused", "running", "stopped", "acquired"] | RemovalOutcome
+ServiceOutcome = Literal["refused", "running", "stopped", "acquired", "built"] | RemovalOutcome
 
 
 class ServiceWorkResult(_Fact):
@@ -53,11 +57,19 @@ class ServiceWorkResult(_Fact):
     # An acknowledged unknown is distinct from an unconfirmed journal write.
     terminal_recorded: bool = False
     health_relay: HealthRelayEndpoint | None = None
+    built_image: BuiltServiceImage | None = Field(default=None, exclude_if=lambda v: v is None)
+    build_failure_stage: BuildFailureStage | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def confirmed_start_only(self) -> Self:
         if self.health_relay is not None and (self.outcome != "running" or not self.terminal_recorded):
             raise ValueError("Only a confirmed start can report a live relay.")
+        if (self.built_image is not None) != (self.outcome == "built") or (
+            self.built_image is not None and (not self.terminal_recorded or self.built_image.manifest_digest is None)
+        ):
+            raise ValueError("Only an acknowledged build can report a verified image.")
+        if self.build_failure_stage is not None and (self.outcome != "unknown" or not self.terminal_recorded):
+            raise ValueError("Only a recorded unknown can report a build failure stage.")
         return self
 
 
@@ -111,22 +123,46 @@ class ServiceBackend(Protocol):
         ...
 
 
+class ReviewedServiceBuilder(Protocol):
+    def manifest(self, *, no_cache: bool = False) -> ServiceBuild: ...
+
+    def verify(self, action: ServiceBuild, *, deadline: float) -> Digest:
+        """Read-only: require the exact pinned VM worker and local inputs."""
+        ...
+
+    def build(
+        self, approved: ServiceBuild, *, reviewed_digest: str, deadline: float,
+    ) -> BuiltServiceImage | Literal["unknown"]: ...
+
+
 class ServiceWorker:
     def __init__(
         self, journal: ServiceJournal, backend: ServiceBackend, owner: UUID,
-        *, relays: ServiceRelays | None = None,
+        *, relays: ServiceRelays | None = None, builder: ReviewedServiceBuilder | None = None,
     ) -> None:
         self._journal, self._backend, self._owner = journal, backend, owner
-        self._relays = relays
+        self._relays, self._builder = relays, builder
+
+    def propose_build(self, *, no_cache: bool = False) -> ServiceBuild | None:
+        return self._builder.manifest(no_cache=no_cache) if self._builder is not None else None
+
+    def verify(self, action: ServiceAction, *, deadline: float) -> Digest | None:
+        if isinstance(action, ServiceBuild):
+            builder = self._builder
+            if builder is None or builder.manifest(no_cache=action.no_cache) != action:
+                return None
+            return builder.verify(action, deadline=deadline)
+        return self._backend.verify(action, deadline=deadline)
 
     def execute(self, call: ServiceWork, deadline: float) -> ServiceWorkResult:
         def reply(
             outcome: ServiceOutcome,
             *, recorded: bool = False, relay: HealthRelayEndpoint | None = None,
+            built: BuiltServiceImage | None = None, stage: BuildFailureStage | None = None,
         ) -> ServiceWorkResult:
             return ServiceWorkResult(
                 request_id=call.request_id, outcome=outcome, terminal_recorded=recorded,
-                health_relay=relay,
+                health_relay=relay, built_image=built, build_failure_stage=stage,
             )
 
         def operation(kind: Literal["show", "claim"]) -> ServiceAuthorityOperation:
@@ -151,7 +187,7 @@ class ServiceWorker:
                 != (call.project_id, call.canonical_root)
                 or reviewed.manifest_digest != call.reviewed_digest
                 or time.monotonic() >= deadline
-                or self._backend.verify(reviewed.manifest, deadline=deadline) != call.reviewed_digest
+                or self.verify(reviewed.manifest, deadline=deadline) != call.reviewed_digest
                 or time.monotonic() >= deadline
             ):
                 return reply("refused")
@@ -182,19 +218,38 @@ class ServiceWorker:
         except Exception:
             return reply("unknown")  # An uncertain journal acknowledgement is never replayed.
 
-        def uncertain() -> ServiceWorkResult:
+        def uncertain(stage: BuildFailureStage | None = None) -> ServiceWorkResult:
             try:
                 self._journal.record_service(
-                    attempt, ServiceEvent(phase="unknown"), deadline=deadline
+                    attempt, ServiceEvent(phase="unknown", build_failure_stage=stage), deadline=deadline
                 )
             except Exception:
                 return reply("unknown")
-            return reply("unknown", recorded=True)
+            return reply("unknown", recorded=True, stage=stage)
 
         manifest = attempt.manifest
         resources: ServiceResources | None
-        terminal: Literal["running", "stopped", "removed", "container_removed", "acquired"]
-        if isinstance(manifest, ServiceImagePull):
+        terminal: Literal["running", "stopped", "removed", "container_removed", "acquired", "built"]
+        built = None
+        if isinstance(manifest, ServiceBuild):
+            try:
+                if self._builder is None or time.monotonic() >= deadline:
+                    return uncertain()
+                artifact = self._builder.build(manifest, reviewed_digest=attempt.reviewed_digest, deadline=deadline)
+                if not isinstance(artifact, BuiltServiceImage):
+                    return uncertain()
+                built = BuiltServiceImage.model_validate(artifact.model_dump())
+                if (
+                    built.platform != manifest.platform or built.manifest_digest is None
+                    or built.image_id == manifest.base_image_id or time.monotonic() >= deadline
+                ):
+                    return uncertain("output_verify")
+            except BuildStageFault as error:
+                return uncertain(error.stage)
+            except Exception:
+                return uncertain()
+            terminal, resources = "built", None
+        elif isinstance(manifest, ServiceImagePull):
             try:
                 if time.monotonic() >= deadline or self._backend.pull(attempt, deadline=deadline) != "acquired":
                     return uncertain()
@@ -251,7 +306,7 @@ class ServiceWorker:
             return uncertain()
         try:
             self._journal.record_service(
-                attempt, ServiceEvent(phase=terminal, resources=resources), deadline=deadline
+                attempt, ServiceEvent(phase=terminal, resources=resources, built_image=built), deadline=deadline
             )
         except Exception:
             return reply("container_removed" if terminal == "container_removed" else "unknown")
@@ -266,4 +321,4 @@ class ServiceWorker:
                     relay = candidate
             except Exception:
                 pass  # Relay failure does not change the acknowledged service outcome.
-        return reply(terminal, recorded=True, relay=relay)
+        return reply(terminal, recorded=True, relay=relay, built=built)

@@ -178,7 +178,11 @@ class DockerOfflineBuildKitTransport:
         tar = self._archive(
             settings, ("image", "save", "--platform", platform, "--", image_id), deadline=deadline
         )
-        return _layout(tar, docker_save=True, deadline=deadline)
+        verified, _ = verify_image_layout(
+            _layout(tar, docker_save=True, deadline=deadline), platform=platform,
+            expected_image_id=image_id, prune_docker_save_blobs=True, deadline=deadline,
+        )
+        return verified.files
 
     def run_local_build(
         self, settings: OfflineBuildKitSettings, expected: BuildKitObservation,

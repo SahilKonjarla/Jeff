@@ -9,6 +9,7 @@ from uuid import UUID
 from jeff.application.compose_lifecycle import (
     ResourceIdentity,
     ServiceAction,
+    ServiceBuild,
     ServiceAttempt,
     ServiceImagePull,
     ServiceRemove,
@@ -208,6 +209,8 @@ class DockerFixtureService:
         return "acquired"
 
     def verify(self, manifest: ServiceAction, *, deadline: float) -> str:
+        if isinstance(manifest, ServiceBuild):
+            raise DockerBackendFault("docker_unsafe_configuration")
         if isinstance(manifest, ServiceImagePull):
             self._verify_pull(manifest, declared_registry_digest=self._pull_registry_digest)
             self._query(manifest, deadline)

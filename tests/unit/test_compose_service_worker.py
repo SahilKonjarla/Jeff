@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from jeff.application.compose_lifecycle import (
+    BuiltServiceImage,
     ServiceAction,
     ServiceAttempt,
     ServiceAuthorityOperation,
@@ -19,6 +20,7 @@ from jeff.application.compose_lifecycle import (
     ServiceStop,
     append_service_event,
 )
+from jeff.application.compose_service_build import BuildStageFault, FixtureBuildAdapter
 from jeff.application.compose_service_worker import (
     HealthRelayEndpoint,
     ServiceWork,
@@ -31,6 +33,75 @@ from jeff.domain.execution import AuthorityState
 from jeff.infrastructure.runtime_dispatch import RuntimeDispatcher
 
 from test_compose_lifecycle import _resources, _start, _stop
+
+
+@pytest.mark.parametrize("fault", [None, "unconfigured", "worker_changed", "intent_ack", "build", "build_stage", "built_ack"])
+def test_build_needs_verified_worker_and_acknowledged_intent(fault: str | None) -> None:
+    owner = uuid4()
+    action = FixtureBuildAdapter(_start(), b"fixture", worker_digest="c" * 64).manifest(no_cache=True)
+    approved = ServiceAuthorityRecord(
+        proposal_id=uuid4(), approval_id=uuid4(), job_id=uuid4(),
+        project_id=action.target.project_id, canonical_root=action.target.root, owner_instance_id=owner,
+        manifest=action, manifest_digest=action.digest, state=AuthorityState.APPROVED,
+        created_at_ms=1, expires_at_ms=10000,
+    )
+    claim = uuid4()
+    consumed = ServiceAuthorityRecord.model_validate(approved.model_dump() | {
+        "state": AuthorityState.CONSUMED, "claim_id": claim, "claim_state": "claimed", "claimed_at_ms": 2,
+    })
+    artifact = BuiltServiceImage(
+        image_id="sha256:" + "d" * 64, manifest_digest="sha256:" + "e" * 64, platform=action.platform,
+    )
+    trace = []
+    history = ()
+
+    class Builder:
+        def manifest(self, *, no_cache):
+            assert no_cache is True
+            return action
+
+        def verify(self, actual, *, deadline):
+            assert actual == action
+            trace.append("verify")
+            return "f" * 64 if fault == "worker_changed" else action.digest
+
+        def build(self, actual, *, reviewed_digest, deadline):
+            assert (actual, reviewed_digest) == (action, action.digest)
+            assert history[-1].phase == "intent"
+            trace.append("build")
+            if fault == "build_stage":
+                raise BuildStageFault("guest_worker")
+            return "unknown" if fault == "build" else artifact
+
+    class Journal:
+        def service_authority(self, operation, *, deadline):
+            trace.append(operation.operation)
+            if operation.operation == "show":
+                return ServiceAuthorityResult(record=approved)
+            return ServiceAuthorityResult(record=consumed, launch_claim=claim)
+
+        def record_service(self, attempt, event, *, deadline):
+            nonlocal history
+            trace.append(event.phase)
+            history = append_service_event(attempt, history, event)
+            if fault == event.phase + "_ack":
+                raise OSError("synthetic acknowledgement loss")
+
+    worker = ServiceWorker(Journal(), SimpleNamespace(), owner, builder=None if fault == "unconfigured" else Builder())
+    call = ServiceWork(request_id=uuid4(), project_id=approved.project_id, canonical_root=approved.canonical_root,
+                       approval_id=approved.approval_id, reviewed_digest=action.digest)
+    result = worker.execute(call, time.monotonic() + 5)
+    assert result.outcome == ("built" if fault is None else "refused" if fault in ("unconfigured", "worker_changed") else "unknown")
+    assert result.built_image == (artifact if fault is None else None)
+    assert result.build_failure_stage == ("guest_worker" if fault == "build_stage" else None)
+    if fault == "build_stage":
+        assert history[-1] == ServiceEvent(phase="unknown", build_failure_stage="guest_worker")
+    assert trace == {
+        "unconfigured": ["show"], "worker_changed": ["show", "verify"],
+        "intent_ack": ["show", "verify", "claim", "intent"],
+        "build": ["show", "verify", "claim", "intent", "build", "unknown"],
+        "build_stage": ["show", "verify", "claim", "intent", "build", "unknown"],
+    }.get(fault, ["show", "verify", "claim", "intent", "build", "built"])
 
 
 @pytest.mark.parametrize(

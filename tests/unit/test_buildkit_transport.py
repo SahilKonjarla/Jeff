@@ -55,10 +55,16 @@ def _tar(files: dict[str, bytes]) -> bytes:
     return output.getvalue()
 
 
-@pytest.mark.parametrize("fault", [None, "network", "collision", "unsafe_export", "tagged_result"])
+@pytest.mark.parametrize("fault", [
+    None, "network", "collision", "unsafe_export", "bad_extra_blob", "extra_result_blob", "tagged_result",
+])
 def test_fixed_archive_exchange(fault: str | None, monkeypatch: pytest.MonkeyPatch) -> None:
     base_id, base = _image(b"base layer")
     result_id, result = _image(b"result layer", tagged=fault == "tagged_result")
+    extra = b"unreferenced docker save blob"
+    extra_name = "blobs/sha256/" + _sha(extra).removeprefix("sha256:")
+    if fault == "extra_result_blob":
+        result[extra_name] = extra
     start = _start().model_copy(update={"image_id": base_id})
     settings = OfflineBuildKitSettings(
         endpoint=start.target.endpoint, engine_id=start.target.engine_id,
@@ -95,7 +101,9 @@ def test_fixed_archive_exchange(fault: str | None, monkeypatch: pytest.MonkeyPat
         if args[0] == "image":
             transfers.append("save")
             assert args == ("image", "save", "--platform", "linux/arm64", "--", base_id)
-            files = base | {"manifest.json": b"[]"}
+            files = base | {
+                "manifest.json": b"[]", extra_name: extra if fault != "bad_extra_blob" else b"drift",
+            }
             if fault == "unsafe_export":
                 files["../outside"] = b"not a layout file"
             return _tar(files)
@@ -128,12 +136,13 @@ def test_fixed_archive_exchange(fault: str | None, monkeypatch: pytest.MonkeyPat
 
     transport = DockerOfflineBuildKitTransport(cli, cli.identity, exchange=exchange)
     driver = OfflineBuildKitDriver(settings, transport)
-    adapter = FixtureBuildAdapter(start, b"print('fixture')\n", local_builder=LocalOCIFixtureBuilder(driver))
+    adapter = FixtureBuildAdapter(start, b"print('fixture')\n", worker_digest="c" * 64, local_builder=LocalOCIFixtureBuilder(driver))
     reviewed = adapter.manifest(no_cache=True)
     outcome = adapter.build(reviewed, reviewed_digest=reviewed.digest, deadline=time.monotonic() + 5)
     assert outcome == (
         BuiltServiceImage(image_id=result_id, platform="linux/arm64") if fault is None else "unknown"
     )
     assert transfers == {
-        "network": [], "unsafe_export": ["save"], "collision": ["save", "mkdir"],
+        "network": [], "unsafe_export": ["save"], "bad_extra_blob": ["save"],
+        "collision": ["save", "mkdir"],
     }.get(fault, ["save", "mkdir", "stage", "build", "result"])

@@ -53,6 +53,14 @@ def register(docker_app: typer.Typer, client: Callable[[], ProjectClient]) -> No
         """Review an in-place restart of the original running container."""
         execute("propose-restart", json_output, start_job_id=start_job_id)
 
+    @app.command("propose-build")
+    def propose_build(
+        service: str, no_cache: bool = typer.Option(False, "--no-cache"),
+        json_output: bool = typer.Option(False, "--json"),
+    ) -> None:
+        """Review one offline fixture build with the configured VM worker."""
+        execute("propose-build", json_output, service=service, no_cache=no_cache)
+
     @app.command("propose-pull")
     def propose_pull(service: str, json_output: bool = typer.Option(False, "--json")) -> None:
         """Review acquisition of the exact configured registry digest."""

@@ -6,6 +6,7 @@ from uuid import UUID
 
 from jeff.application.compose_lifecycle import (
     ServiceAttempt,
+    ServiceBuild,
     ServiceAuthorityOperation,
     ServiceAuthorityRecord,
     ServiceAuthorityResult,
@@ -33,8 +34,8 @@ SERVICE_DDL = (
     "claim_id uuid UNIQUE NOT NULL REFERENCES jeff_proof.authorities(claim_id), "
     "start_job_id uuid UNIQUE REFERENCES jeff_proof.service_attempts(job_id), "
     "attempt jsonb NOT NULL, phase text NOT NULL "
-    "CONSTRAINT service_attempts_phase_check_v3 "
-    "CHECK (phase IN ('intent','created','running','stopped','removed','container_removed','acquired','unknown')))",
+    "CONSTRAINT service_attempts_phase_check_v4 "
+    "CHECK (phase IN ('intent','created','running','stopped','removed','container_removed','acquired','built','unknown')))",
     "CREATE TABLE jeff_proof.service_events (job_id uuid NOT NULL "
     "REFERENCES jeff_proof.service_attempts(job_id), ordinal smallint NOT NULL "
     "CHECK (ordinal BETWEEN 1 AND 3), event jsonb NOT NULL, PRIMARY KEY (job_id,ordinal))",
@@ -55,12 +56,25 @@ SERVICE_PULL_DDL = (
 )
 
 
+SERVICE_BUILD_DDL = (
+    "ALTER TABLE jeff_proof.service_attempts DROP CONSTRAINT service_attempts_phase_check_v3, "
+    "ADD CONSTRAINT service_attempts_phase_check_v4 "
+    "CHECK (phase IN ('intent','created','running','stopped','removed','container_removed','acquired','built','unknown'))"
+)
+
+
+def require_build_schema(connection: "Connection") -> None:
+    _require_phase_schema(connection, ("service_attempts_phase_check_v4",))
+
+
 def require_pull_schema(connection: "Connection") -> None:
-    _require_phase_schema(connection, ("service_attempts_phase_check_v3",))
+    _require_phase_schema(connection, ("service_attempts_phase_check_v3", "service_attempts_phase_check_v4"))
 
 
 def _require_removal_schema(connection: "Connection") -> None:
-    _require_phase_schema(connection, ("service_attempts_phase_check_v2", "service_attempts_phase_check_v3"))
+    _require_phase_schema(connection, (
+        "service_attempts_phase_check_v2", "service_attempts_phase_check_v3", "service_attempts_phase_check_v4",
+    ))
 
 
 def _require_phase_schema(connection: "Connection", names: tuple[str, ...]) -> None:
@@ -88,7 +102,9 @@ def authority(
             "AND to_regclass('jeff_proof.service_events') IS NOT NULL"
         ).fetchone() != (True,):
             raise StorageFault("storage_unrecognized")
-        if isinstance(operation.manifest, ServiceImagePull):
+        if isinstance(operation.manifest, ServiceBuild):
+            require_build_schema(connection)
+        elif isinstance(operation.manifest, ServiceImagePull):
             require_pull_schema(connection)
         result, fresh = decide(
             connection, operation, storage.instance_id, now,
@@ -116,7 +132,7 @@ def record(
                 and live.created_at_ms <= now < live.expires_at_ms
             ),
         )
-    if event.phase in ("running", "stopped", "removed", "container_removed", "acquired", "unknown"):
+    if event.phase in ("running", "stopped", "removed", "container_removed", "acquired", "built", "unknown"):
         storage._launch_claims.discard(attempt.claim_id)
 
 
@@ -262,7 +278,9 @@ def append_service_event_transaction(
         if not allow_intent:
             raise ReviewFault("execution_expired")
         action = attempt.manifest
-        if isinstance(action, ServiceImagePull):
+        if isinstance(action, ServiceBuild):
+            require_build_schema(connection)
+        elif isinstance(action, ServiceImagePull):
             require_pull_schema(connection)
         elif not isinstance(action, ServiceStart):
             validate_new_stop(connection, action)
@@ -286,7 +304,7 @@ def append_service_event_transaction(
         "INSERT INTO jeff_proof.service_events VALUES (%s,%s,%s::jsonb)",
         (attempt.job_id, len(updated), event.model_dump_json()),
     )
-    if event.phase in ("running", "stopped", "removed", "container_removed", "acquired", "unknown"):
+    if event.phase in ("running", "stopped", "removed", "container_removed", "acquired", "built", "unknown"):
         terminal = ServiceAuthorityRecord.model_validate(
             live.model_dump()
             | {"claim_state": "unknown" if event.phase in ("unknown", "container_removed") else "finished"}

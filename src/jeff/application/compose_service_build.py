@@ -6,32 +6,21 @@ import tarfile
 import time
 from typing import Literal, Protocol
 
-from pydantic import StrictBool, ValidationError
+from pydantic import ValidationError
 
-from jeff.application.compose_lifecycle import Digest, ImageID, ServiceStart, ServiceTarget, _Fact
+from jeff.application.compose_lifecycle import BuildFailureStage
+from jeff.application.compose_lifecycle import BuiltServiceImage as BuiltServiceImage
+from jeff.application.compose_lifecycle import ServiceBuild as ServiceBuild
+from jeff.application.compose_lifecycle import ServiceStart
 from jeff.application.execution import DockerBackendFault
-from jeff.domain.execution import fingerprint
 
 
-class ServiceBuild(_Fact):
-    """The context digest binds the generated recipe and the only copied file."""
+class BuildStageFault(DockerBackendFault):
+    """One fixed stage code; never carry raw worker output across the journal boundary."""
 
-    action: Literal["build"] = "build"
-    target: ServiceTarget
-    configuration_digest: Digest
-    base_image_id: ImageID
-    platform: Literal["linux/arm64", "linux/amd64"]
-    context_digest: Digest
-    no_cache: StrictBool = False
-
-    @property
-    def digest(self) -> str:
-        return fingerprint(self.model_dump(mode="json"))
-
-
-class BuiltServiceImage(_Fact):
-    image_id: ImageID
-    platform: Literal["linux/arm64", "linux/amd64"]
+    def __init__(self, stage: BuildFailureStage) -> None:
+        super().__init__("docker_mutation_unconfirmed")
+        self.stage = stage
 
 
 class LocalFixtureBuilder(Protocol):
@@ -71,7 +60,8 @@ class FixtureBuildAdapter:
     """Prepare a bounded review and dispatch only the exact approved context."""
 
     def __init__(
-        self, start: ServiceStart, source: bytes, *, local_builder: LocalFixtureBuilder | None = None
+        self, start: ServiceStart, source: bytes, *, worker_digest: str,
+        local_builder: LocalFixtureBuilder | None = None
     ) -> None:
         start = ServiceStart.model_validate(start.model_dump())
         if (start.target.project, start.target.service) != ("sandbox-project", "api"):
@@ -86,6 +76,7 @@ class FixtureBuildAdapter:
         self._context = _context(source)
         self._context_digest = hashlib.sha256(self._context).hexdigest()
         self._builder = local_builder
+        self._worker_digest = worker_digest
 
     def manifest(self, *, no_cache: bool = False) -> ServiceBuild:
         return ServiceBuild(
@@ -94,6 +85,7 @@ class FixtureBuildAdapter:
             base_image_id=self._start.image_id,
             platform=self._start.platform,
             context_digest=self._context_digest,
+            worker_digest=self._worker_digest,
             no_cache=no_cache,
         )
 
@@ -114,6 +106,8 @@ class FixtureBuildAdapter:
         try:
             observed = self._builder.build_local(approved, self._context, deadline=deadline)
             result = BuiltServiceImage.model_validate(observed.model_dump())
+        except BuildStageFault:
+            raise
         except (DockerBackendFault, ValidationError):
             return "unknown"
         if result.platform != approved.platform or time.monotonic() >= deadline:

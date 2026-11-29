@@ -45,12 +45,12 @@ def test_exact_build_context_and_outcome(fault: str | None) -> None:
                 platform="linux/amd64" if fault == "wrong_platform" else "linux/arm64",
             )
 
-    adapter = FixtureBuildAdapter(start, _SOURCE, local_builder=Builder())
+    adapter = FixtureBuildAdapter(start, _SOURCE, worker_digest="c" * 64, local_builder=Builder())
     proposal = adapter.manifest(no_cache=True)
-    equivalent = FixtureBuildAdapter(start, _SOURCE).manifest(no_cache=True)
+    equivalent = FixtureBuildAdapter(start, _SOURCE, worker_digest="c" * 64).manifest(no_cache=True)
     assert proposal.digest == equivalent.digest
     assert proposal.digest != adapter.manifest().digest
-    assert proposal.digest != FixtureBuildAdapter(start, b"different").manifest(no_cache=True).digest
+    assert proposal.digest != FixtureBuildAdapter(start, b"different", worker_digest="c" * 64).manifest(no_cache=True).digest
     result = adapter.build(proposal, reviewed_digest=proposal.digest, deadline=time.monotonic() + 5)
     assert len(calls) == 1
     if fault is None:
@@ -61,7 +61,7 @@ def test_exact_build_context_and_outcome(fault: str | None) -> None:
 
 
 def test_build_refuses_invalid_review_or_missing_local_builder() -> None:
-    adapter = FixtureBuildAdapter(_start(), _SOURCE)
+    adapter = FixtureBuildAdapter(_start(), _SOURCE, worker_digest="c" * 64)
     proposal = adapter.manifest()
     deadline = time.monotonic() + 5
     for changed in (
@@ -85,4 +85,4 @@ def test_build_refuses_invalid_review_or_missing_local_builder() -> None:
 @pytest.mark.parametrize("source", [b"", b"\0", b"\xff", b"x" * 8193])
 def test_unreviewable_fixture_bytes_are_refused(source: bytes) -> None:
     with pytest.raises(DockerBackendFault, match="docker_unsafe_configuration"):
-        FixtureBuildAdapter(_start(), source)
+        FixtureBuildAdapter(_start(), source, worker_digest="c" * 64)

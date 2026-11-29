@@ -11,6 +11,7 @@ from jeff.application.compose_lifecycle import (
     Digest,
     ServiceImagePull,
     ServiceAction,
+    ServiceBuild,
     ServiceAuthorityOperation,
     ServiceAuthorityRecord,
     ServiceStart,
@@ -34,22 +35,27 @@ from .compose_status import ComposeName
 
 
 class ServiceCommand(_Fact):
-    operation: Literal["propose-start", "propose-stop", "propose-restart", "propose-remove", "propose-pull", "approve", "apply"]
+    operation: Literal[
+        "propose-start", "propose-stop", "propose-restart", "propose-remove", "propose-pull",
+        "propose-build", "approve", "apply",
+    ]
     service: ComposeName | None = None
     start_job_id: UUID | None = None
     approval_id: UUID | None = None
     digest: Digest | None = None
     project_workflow: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    no_cache: StrictBool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def exact_arguments(self) -> Self:
         targeted = self.operation in ("approve", "apply")
         if (
-            (self.service is not None) != (self.operation in ("propose-start", "propose-pull"))
+            (self.service is not None) != (self.operation in ("propose-start", "propose-pull", "propose-build"))
             or (self.start_job_id is not None) != (self.operation in ("propose-stop", "propose-restart", "propose-remove"))
             or (self.approval_id is not None) != targeted
             or (self.digest is not None) != targeted
             or (self.project_workflow and self.operation != "apply")
+            or (self.no_cache and self.operation != "propose-build")
         ):
             raise ValueError("Service operation has an invalid target.")
         return self
@@ -159,6 +165,13 @@ class ServiceCommands:
                 if command.service != target.service:
                     return service_failure()
                 action = self._start
+            elif command.operation == "propose-build":
+                if command.service != target.service:
+                    return service_failure()
+                build = self._worker.propose_build(no_cache=command.no_cache)
+                if build is None:
+                    return service_failure()
+                action = build
             elif command.operation == "propose-pull":
                 if command.service != target.service or self._pull_registry_digest is None:
                     return service_failure()
@@ -179,9 +192,13 @@ class ServiceCommands:
                 if existing.manifest_digest != command.digest or existing.state != AuthorityState.PENDING:
                     return service_failure("service_conflict")
                 action = existing.manifest
-            if action.target != target or (
-                self._backend.verify(action, deadline=deadline) != action.digest
-            ):
+            if action.target != target:
+                return service_failure("service_target_unconfirmed")
+            verified = (
+                self._worker.verify(action, deadline=deadline) if isinstance(action, ServiceBuild)
+                else self._backend.verify(action, deadline=deadline)
+            )
+            if verified != action.digest:
                 return service_failure("service_target_unconfirmed")
             if time.monotonic() >= deadline:
                 return service_failure("service_conflict")

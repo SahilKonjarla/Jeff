@@ -63,7 +63,7 @@ def test_only_verified_oci_context_reaches_driver(fault: str | None) -> None:
             assert action.no_cache and time.monotonic() < deadline
             return image
 
-    adapter = FixtureBuildAdapter(start, b"print('fixture')\n", local_builder=LocalOCIFixtureBuilder(Driver()))
+    adapter = FixtureBuildAdapter(start, b"print('fixture')\n", worker_digest="c" * 64, local_builder=LocalOCIFixtureBuilder(Driver()))
     reviewed = adapter.manifest(no_cache=True)
     result = adapter.build(reviewed, reviewed_digest=reviewed.digest, deadline=time.monotonic() + 5)
     assert result == (image if fault is None else "unknown")

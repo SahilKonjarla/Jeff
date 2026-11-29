@@ -24,7 +24,7 @@ from test_compose_lifecycle import _resources, _start
 def test_offline_driver_never_falls_back(fault: str | None) -> None:
     start = _start()
     context = b"reviewed context"
-    action = FixtureBuildAdapter(start, b"fixture").manifest(no_cache=True).model_copy(
+    action = FixtureBuildAdapter(start, b"fixture", worker_digest="c" * 64).manifest(no_cache=True).model_copy(
         update={"context_digest": hashlib.sha256(context).hexdigest()}
     )
     settings = OfflineBuildKitSettings(
