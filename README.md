@@ -39,6 +39,17 @@ start; it won’t create a replacement SQLite store. Use `jeff doctor --json` fo
 live backend and schema readiness. Stopped diagnostics do not connect to the
 server or read its credentials. See the [startup and backup guide](src/jeff/bootstrap/runtime/README.md#postgresql-startup).
 
+## macOS desktop preview (M06)
+
+Install the optional desktop extra (`python -m pip install -e '.[desktop]'`) on
+macOS 14 or later, then run `jeff desktop`. The console opens without starting
+the daemon. Choose the registered project folder, start Jeff separately if
+needed, and use **Refresh connection** and **What branch am I on?**. The result
+shows the project and request IDs. The console uses the same installation
+selection (`JEFF_DATA_DIR` and `JEFF_RUNTIME_DIR`) as the CLI; closing the console
+leaves the daemon alone. This first slice does not include approvals, jobs,
+notifications, or menu-bar controls.
+
 ## Pytest jobs (M04)
 
 With an explicitly configured guarded `pytest` profile whose pinned image contains

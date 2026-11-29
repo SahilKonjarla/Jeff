@@ -23,6 +23,7 @@ HELP_PATHS = [
     ["config"],
     ["status"],
     ["ask"],
+    ["desktop"],
     ["history"],
     ["debug"],
     ["debug", "last"],
@@ -51,9 +52,17 @@ def forbidden() -> Never:
 
 @pytest.mark.parametrize("path", HELP_PATHS)
 def test_all_command_help_remains_lazy(path: list[str]) -> None:
-    app = create_app(forbidden, forbidden, forbidden, forbidden, forbidden, forbidden)
+    app = create_app(
+        forbidden, forbidden, forbidden, forbidden, forbidden, forbidden, desktop=forbidden
+    )
     result = CliRunner().invoke(app, [*path, "--help"])
     assert result.exit_code == 0, result.exception
+
+
+def test_desktop_invokes_only_the_desktop_factory() -> None:
+    app = create_app(forbidden, forbidden, desktop=lambda: 17)
+    result = CliRunner().invoke(app, ["desktop"])
+    assert result.exit_code == 17
 
 
 @pytest.mark.parametrize(

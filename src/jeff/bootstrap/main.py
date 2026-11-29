@@ -1,5 +1,6 @@
 """Lazy public CLI composition; only the daemon composes question execution."""
 
+import sys
 import time
 from uuid import UUID
 
@@ -52,6 +53,23 @@ def _review_terminal(instance: UUID, payload: bytes) -> dict[str, object]:
     return client.pty_review(request, deadline=time.monotonic() + 6).model_dump(mode="json")
 
 
+def _open_desktop() -> int:
+    if sys.platform != "darwin":
+        print("Jeff desktop is supported on macOS.", file=sys.stderr)
+        return 1
+    try:
+        from jeff.interfaces.desktop.window import open_console
+    except ModuleNotFoundError as error:
+        if error.name not in {"PySide6", "shiboken6"}:
+            raise
+        print(
+            "Install the Jeff desktop extra to use this command: pip install '.[desktop]'",
+            file=sys.stderr,
+        )
+        return 1
+    return open_console(create_project_client, create_runtime_controller)
+
+
 def main() -> None:
     """Help/syntax does not select locations or create/connect to installation state."""
     create_app(
@@ -64,4 +82,5 @@ def main() -> None:
         pty_attach=_attach_terminal,
         pty_start=_start_terminal,
         pty_review=_review_terminal,
+        desktop=_open_desktop,
     )()
