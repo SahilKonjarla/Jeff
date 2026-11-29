@@ -6,14 +6,13 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from test_pty_session import _pending
 
 from jeff.application.execution.pty_terminal import TerminalOutput
 from jeff.application.runtime import ControlFault
 from jeff.infrastructure.runtime_dispatch import RuntimeDispatcher
-from jeff.infrastructure.runtime_pty_reservation import PtyLaunchRefused, PtyReservation
 from jeff.infrastructure.runtime_ipc.pty_session import PtySessionRequest
-
-from test_pty_session import _pending
+from jeff.infrastructure.runtime_pty_reservation import PtyLaunchRefused, PtyReservation
 
 
 @pytest.mark.parametrize("confirmed", [True, False])

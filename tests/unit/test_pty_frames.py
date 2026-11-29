@@ -3,6 +3,7 @@
 from uuid import uuid4
 
 import pytest
+from test_pty_session import _admit, _pending, _request
 
 from jeff.application.execution.pty_frames import (
     MAX_PTY_FRAME_BYTES,
@@ -12,8 +13,6 @@ from jeff.application.execution.pty_frames import (
     encode_pty_frame,
 )
 from jeff.application.execution.pty_session import PtyCancel, PtyInput, PtyRequest, PtyResize
-
-from test_pty_session import _admit, _pending, _request
 
 
 @pytest.mark.parametrize("action", [PtyInput(data=b"x" * 128), PtyResize(rows=80, columns=240)])

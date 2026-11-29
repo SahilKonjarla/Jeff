@@ -3,7 +3,6 @@
 The qualified VM path reuses the layout parser, not the Docker worker.
 """
 
-import hashlib
 import io
 import re
 import tarfile

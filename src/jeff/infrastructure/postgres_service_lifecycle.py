@@ -5,14 +5,14 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from jeff.application.compose_lifecycle import (
+    ExistingServiceAction,
     ServiceAttempt,
-    ServiceBuild,
     ServiceAuthorityOperation,
     ServiceAuthorityRecord,
     ServiceAuthorityResult,
+    ServiceBuild,
     ServiceEvent,
     ServiceImagePull,
-    ExistingServiceAction,
     ServiceRemove,
     ServiceRestart,
     ServiceStart,
@@ -35,7 +35,8 @@ SERVICE_DDL = (
     "start_job_id uuid UNIQUE REFERENCES jeff_proof.service_attempts(job_id), "
     "attempt jsonb NOT NULL, phase text NOT NULL "
     "CONSTRAINT service_attempts_phase_check_v4 "
-    "CHECK (phase IN ('intent','created','running','stopped','removed','container_removed','acquired','built','unknown')))",
+    "CHECK (phase IN ('intent','created','running','stopped','removed',"
+    "'container_removed','acquired','built','unknown')))",
     "CREATE TABLE jeff_proof.service_events (job_id uuid NOT NULL "
     "REFERENCES jeff_proof.service_attempts(job_id), ordinal smallint NOT NULL "
     "CHECK (ordinal BETWEEN 1 AND 3), event jsonb NOT NULL, PRIMARY KEY (job_id,ordinal))",
@@ -45,21 +46,24 @@ SERVICE_DDL = (
 SERVICE_REMOVAL_DDL = (
     "ALTER TABLE jeff_proof.service_attempts DROP CONSTRAINT service_attempts_phase_check, "
     "ADD CONSTRAINT service_attempts_phase_check_v2 "
-    "CHECK (phase IN ('intent','created','running','stopped','removed','container_removed','unknown'))"
+    "CHECK (phase IN ('intent','created','running','stopped','removed',"
+    "'container_removed','unknown'))"
 )
 
 
 SERVICE_PULL_DDL = (
     "ALTER TABLE jeff_proof.service_attempts DROP CONSTRAINT service_attempts_phase_check_v2, "
     "ADD CONSTRAINT service_attempts_phase_check_v3 "
-    "CHECK (phase IN ('intent','created','running','stopped','removed','container_removed','acquired','unknown'))"
+    "CHECK (phase IN ('intent','created','running','stopped','removed',"
+    "'container_removed','acquired','unknown'))"
 )
 
 
 SERVICE_BUILD_DDL = (
     "ALTER TABLE jeff_proof.service_attempts DROP CONSTRAINT service_attempts_phase_check_v3, "
     "ADD CONSTRAINT service_attempts_phase_check_v4 "
-    "CHECK (phase IN ('intent','created','running','stopped','removed','container_removed','acquired','built','unknown'))"
+    "CHECK (phase IN ('intent','created','running','stopped','removed',"
+    "'container_removed','acquired','built','unknown'))"
 )
 
 
@@ -173,7 +177,8 @@ def _attempt(record: ServiceAuthorityRecord) -> ServiceAttempt:
 
 def _history(connection: "Connection", job_id: UUID) -> tuple[ServiceEvent, ...]:
     rows = connection.execute(
-        "SELECT ordinal,event FROM jeff_proof.service_events WHERE job_id=%s ORDER BY ordinal LIMIT 4",
+        "SELECT ordinal,event FROM jeff_proof.service_events WHERE job_id=%s "
+        "ORDER BY ordinal LIMIT 4",
         (job_id,),
     ).fetchall()
     if len(rows) > 3 or [row[0] for row in rows] != list(range(1, len(rows) + 1)):
@@ -219,7 +224,8 @@ def stop_manifest(
         if remove:
             _require_removal_schema(connection)
             stopped = connection.execute(
-                "SELECT job_id,attempt,phase FROM jeff_proof.service_attempts WHERE start_job_id=%s",
+                "SELECT job_id,attempt,phase FROM jeff_proof.service_attempts "
+                "WHERE start_job_id=%s",
                 (job_id,),
             ).fetchone()
             if stopped is None or stopped[2] != "stopped":

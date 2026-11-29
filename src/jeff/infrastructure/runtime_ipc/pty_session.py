@@ -9,8 +9,6 @@ from collections.abc import Callable
 from typing import Annotated, Literal, Protocol, Self
 from uuid import UUID
 
-from jeff.infrastructure.runtime_execution.pty_launch import PtyLaunchCall
-
 from pydantic import Field, StrictInt, field_validator, model_validator
 
 from jeff.application.execution._model import _Model
@@ -19,6 +17,7 @@ from jeff.application.execution.pty_authority import PtyAuthorityOperation, PtyA
 from jeff.application.execution.pty_session import PtyRequest, PtySession
 from jeff.application.execution.pty_terminal import TerminalAttachment, TerminalEnd, TerminalOutput
 from jeff.application.runtime import ControlFault
+from jeff.infrastructure.runtime_execution.pty_launch import PtyLaunchCall
 
 from .connection import ControlConnection
 

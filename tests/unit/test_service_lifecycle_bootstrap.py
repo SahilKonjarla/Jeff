@@ -8,6 +8,7 @@ from typing import cast
 from uuid import uuid4
 
 import pytest
+from test_compose_lifecycle import _attempt, _resources, _start
 
 from jeff.application.compose_lifecycle import ServiceLifecycleSettings
 from jeff.application.compose_service_commands import ServiceReviewJournal
@@ -17,8 +18,6 @@ from jeff.bootstrap.runtime import service_lifecycle as composition
 from jeff.infrastructure.docker_cli.service_lifecycle import DockerFixtureService
 from jeff.infrastructure.docker_cli.transport import _DockerCLI
 from jeff.infrastructure.runtime_settings import parse_settings
-
-from test_compose_lifecycle import _attempt, _resources, _start
 
 
 @pytest.mark.parametrize("mode", ["off", "on", "binary_mismatch", "source_mismatch"])

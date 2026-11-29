@@ -8,9 +8,14 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from test_guard_execution import guarded as _guarded_fixture
 
 from jeff.application.execution import DockerBackendFault, GuardedExecutionManifest
-from jeff.application.execution.docker_target import DockerCLIIdentity, VerifiedDockerTarget
+from jeff.application.execution.docker_target import (
+    DockerCLIIdentity,
+    DockerTargetDeclaration,
+    VerifiedDockerTarget,
+)
 from jeff.application.execution.prepared_inputs import PreparedInputBinding
 from jeff.application.execution.pty_authority import (
     PtyAuthorityRecord,
@@ -23,9 +28,8 @@ from jeff.infrastructure.docker_cli.lifecycle import DockerLifecycleCLI
 from jeff.infrastructure.runtime_execution.pty_admission import stage_pty_review
 from jeff.infrastructure.runtime_execution.pty_docker import PtyDockerTransport
 from jeff.infrastructure.runtime_execution.pty_owned_backend import PtyOwnedBackend
-from jeff.application.execution.docker_target import DockerTargetDeclaration
 
-from test_guard_execution import guarded
+guarded = _guarded_fixture
 
 
 @pytest.mark.parametrize(

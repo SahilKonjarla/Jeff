@@ -117,7 +117,7 @@ class InteractiveLaunchBackend(Protocol):
         *,
         deadline: float,
     ) -> bool:
-        """Persist stop intent and verify exact owned cleanup; True requires durable confirmation."""
+        """Persist stop intent; return True only after durable confirmation of cleanup."""
         ...
 
 

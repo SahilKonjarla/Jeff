@@ -33,8 +33,12 @@ _HANDOFF = struct.Struct("!4s32s32s16s32s32s")
 _HEADER = struct.Struct("!4sB16sIH")
 _SIZE = struct.Struct("!HH")
 _CANCELLED = False
-_SAFE_OUTPUT = re.compile(rb"(?:pty fixture ready|bye|rows=[0-9]{1,2} columns=[0-9]{2,3}|echo: [ -~]{0,128})\n")
-_SENSITIVE = re.compile(rb"(?i)password|passwd|secret|credential|token|authorization|bearer|api[-_ ]?key")
+_SAFE_OUTPUT = re.compile(
+    rb"(?:pty fixture ready|bye|rows=[0-9]{1,2} columns=[0-9]{2,3}|echo: [ -~]{0,128})\n"
+)
+_SENSITIVE = re.compile(
+    rb"(?i)password|passwd|secret|credential|token|authorization|bearer|api[-_ ]?key"
+)
 
 
 def _rejected_output_code(line: bytes | bytearray) -> str:
@@ -73,7 +77,9 @@ class FixtureNotReady(Refused):
 
 
 def canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+    ).encode("ascii")
 
 
 def _check_time(deadline: float) -> float:
@@ -122,21 +128,42 @@ def _read_review() -> tuple[dict[str, object], UUID, UUID, dict[str, object]]:
     if not isinstance(value, dict) or set(value) != {"approval", "claim_id"}:
         raise Refused
     envelope, claim = value["approval"], UUID(value["claim_id"])
-    if not isinstance(envelope, dict) or set(envelope) != {
-        "action", "approval_id", "owner_id", "job_id", "session_id", "grant",
-    } or envelope["action"] != "interactive_pty_v1":
+    if (
+        not isinstance(envelope, dict)
+        or set(envelope)
+        != {
+            "action",
+            "approval_id",
+            "owner_id",
+            "job_id",
+            "session_id",
+            "grant",
+        }
+        or envelope["action"] != "interactive_pty_v1"
+    ):
         raise Refused
     for name in ("approval_id", "owner_id", "job_id", "session_id"):
         if str(UUID(envelope[name])) != envelope[name]:
             raise Refused
     grant = envelope["grant"]
     bounds = {
-        "input_budget": (1, 4096), "resize_budget": (0, 32), "lifetime_ms": (1000, 60000),
-        "rows": (2, 80), "columns": (10, 240),
+        "input_budget": (1, 4096),
+        "resize_budget": (0, 32),
+        "lifetime_ms": (1000, 60000),
+        "rows": (2, 80),
+        "columns": (10, 240),
     }
-    if not isinstance(grant, dict) or set(grant) != set(bounds) | {
-        "argv", "job_manifest_digest", "pty_backend_digest",
-    } or grant["argv"] != list(_FIXTURE):
+    if (
+        not isinstance(grant, dict)
+        or set(grant)
+        != set(bounds)
+        | {
+            "argv",
+            "job_manifest_digest",
+            "pty_backend_digest",
+        }
+        or grant["argv"] != list(_FIXTURE)
+    ):
         raise Refused
     for name, (low, high) in bounds.items():
         if type(grant[name]) is not int or not low <= grant[name] <= high:
@@ -162,23 +189,37 @@ def _preflight_fixture() -> None:
 def _bootstrap(envelope: dict[str, object], claim: UUID, deadline: float) -> None:
     challenge = os.urandom(32)
     _write(2, _CHALLENGE.pack(b"JPQ1", challenge), deadline)
-    magic, key, review, observed_claim, echoed, tag = _HANDOFF.unpack(_read_exact(0, _HANDOFF.size, deadline))
+    magic, key, review, observed_claim, echoed, tag = _HANDOFF.unpack(
+        _read_exact(0, _HANDOFF.size, deadline)
+    )
     if (
-        magic != b"JPH1" or not any(key) or observed_claim != claim.bytes
+        magic != b"JPH1"
+        or not any(key)
+        or observed_claim != claim.bytes
         or not hmac.compare_digest(echoed, challenge)
         or not hmac.compare_digest(review, hashlib.sha256(canonical(envelope)).digest())
     ):
         raise Refused
-    payload = canonical({
-        "kind": "interactive_claim_v1", "approval_digest": review.hex(), "claim_id": str(claim),
-        "guest_challenge": challenge.hex(),
-    })
-    if not hmac.compare_digest(tag, hmac.digest(key, b"jeff.interactive-claim.v1\0" + payload, "sha256")):
+    payload = canonical(
+        {
+            "kind": "interactive_claim_v1",
+            "approval_digest": review.hex(),
+            "claim_id": str(claim),
+            "guest_challenge": challenge.hex(),
+        }
+    )
+    if not hmac.compare_digest(
+        tag, hmac.digest(key, b"jeff.interactive-claim.v1\0" + payload, "sha256")
+    ):
         raise Refused
 
 
 def _terminal_stage(
-    master: int, child: subprocess.Popen[bytes], session: UUID, grant: dict, deadline: float,
+    master: int,
+    child: subprocess.Popen[bytes],
+    session: UUID,
+    grant: dict,
+    deadline: float,
 ) -> int:
     sequence = input_bytes = resizes = output_bytes = 0
     incoming, line = bytearray(), bytearray()
@@ -240,7 +281,9 @@ def _terminal_stage(
                         continue
                     magic, kind, sid, next_sequence, length = _HEADER.unpack_from(incoming)
                     if (
-                        magic != b"JPT1" or sid != session.bytes or next_sequence != sequence + 1
+                        magic != b"JPT1"
+                        or sid != session.bytes
+                        or next_sequence != sequence + 1
                         or not ((kind == 1 and 1 <= length <= 128) or (kind == 2 and length == 4))
                     ):
                         raise TerminalRefused("frame_refused")
@@ -248,7 +291,7 @@ def _terminal_stage(
                         needed += length
                         continue
                     sequence = next_sequence
-                    payload = bytes(incoming[_HEADER.size:])
+                    payload = bytes(incoming[_HEADER.size :])
                     incoming.clear()
                     needed = _HEADER.size
                     if kind == 1:
@@ -261,7 +304,9 @@ def _terminal_stage(
                     else:
                         rows, columns = _SIZE.unpack(payload)
                         resizes += 1
-                        if resizes > grant["resize_budget"] or not (2 <= rows <= 80 and 10 <= columns <= 240):
+                        if resizes > grant["resize_budget"] or not (
+                            2 <= rows <= 80 and 10 <= columns <= 240
+                        ):
                             raise TerminalRefused("resize_refused")
                         termios.tcsetwinsize(master, (rows, columns))
 
@@ -273,7 +318,12 @@ def _cancel(*_: object) -> None:
 
 def main() -> int:
     # The candidate must not be run directly on the host or as a privileged guest.
-    if sys.platform != "linux" or os.uname().machine != "aarch64" or os.getpid() != 1 or os.getuid() == 0:
+    if (
+        sys.platform != "linux"
+        or os.uname().machine != "aarch64"
+        or os.getpid() != 1
+        or os.getuid() == 0
+    ):
         return 125
     child = None
     master = slave = None
@@ -312,9 +362,14 @@ def main() -> int:
         _check_time(deadline)
         failure_stage = "child_launch"
         child = subprocess.Popen(
-            (_CHILD, str(slave)), close_fds=True, pass_fds=(slave,),
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, cwd="/",
+            (_CHILD, str(slave)),
+            close_fds=True,
+            pass_fds=(slave,),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            cwd="/",
         )
         os.close(slave)
         slave = None
@@ -328,8 +383,11 @@ def main() -> int:
         failure_code = error.code
     except OSError as error:
         failure_code = {
-            errno.EPERM: "operation_not_permitted", errno.EACCES: "permission_denied",
-            errno.ENOENT: "not_found", errno.EIO: "io_error", errno.EAGAIN: "would_block",
+            errno.EPERM: "operation_not_permitted",
+            errno.EACCES: "permission_denied",
+            errno.ENOENT: "not_found",
+            errno.EIO: "io_error",
+            errno.EAGAIN: "would_block",
         }.get(error.errno, "other_os_error")
     except (ValueError, TypeError, KeyError, Refused):
         failure_code = "refused"

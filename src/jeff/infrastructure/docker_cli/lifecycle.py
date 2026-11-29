@@ -23,7 +23,6 @@ from .guarded import GuardAttachment
 from .metadata import _Engine, _json
 from .transport import _DockerCLI
 
-
 if TYPE_CHECKING:
     from jeff.application.execution import GuardedExecutionManifest
     from jeff.application.execution.docker_target import VerifiedDockerTarget

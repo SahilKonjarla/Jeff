@@ -7,6 +7,8 @@ from typing import Literal, cast
 from uuid import UUID, uuid4
 
 import pytest
+from test_compose_lifecycle import _resources, _start
+from test_postgres_service_lifecycle import _Database
 from typer.testing import CliRunner
 
 from jeff.application.compose_lifecycle import (
@@ -29,9 +31,6 @@ from jeff.infrastructure.postgres_execution_actor import PostgresExecutionActor
 from jeff.infrastructure.postgres_storage import PostgresStorage
 from jeff.infrastructure.runtime_state import Ownership
 from jeff.interfaces.cli import create_app
-
-from test_compose_lifecycle import _resources, _start
-from test_postgres_service_lifecycle import _Database
 
 
 @pytest.mark.parametrize(

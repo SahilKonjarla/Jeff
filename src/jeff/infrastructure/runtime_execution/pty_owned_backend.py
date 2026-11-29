@@ -18,7 +18,6 @@ from jeff.application.execution.pty_authority import (
     PtyContainerBirth,
     PtyManifest,
 )
-
 from jeff.application.execution.pty_terminal import TerminalEnd
 
 from .cleanup import _stop_remove_exact_pty

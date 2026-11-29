@@ -6,13 +6,12 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from test_compose_lifecycle import _start
 
 from jeff.application.compose_service_build import _context
 from jeff.application.execution import DockerBackendFault
 from jeff.infrastructure.docker_cli import vm_buildkit as vm
 from jeff.infrastructure.docker_cli.vm_buildkit_boot import _MARKERS
-
-from test_compose_lifecycle import _start
 
 
 @pytest.mark.parametrize("fault", [None, "drift", "symlink", "writable"])

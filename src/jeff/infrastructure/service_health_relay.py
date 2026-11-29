@@ -196,9 +196,10 @@ class LoopbackServiceRelays:
             client.connect(("127.0.0.1", endpoint.port))
             budget()
             client.sendall(
-                f"GET /health HTTP/1.1\r\nHost: 127.0.0.1:{endpoint.port}\r\nConnection: close\r\n\r\n".encode(
-                    "ascii"
-                )
+                (
+                    f"GET /health HTTP/1.1\r\nHost: 127.0.0.1:{endpoint.port}\r\n"
+                    "Connection: close\r\n\r\n"
+                ).encode("ascii")
             )
             observed = bytearray()
             while len(observed) <= len(expected):

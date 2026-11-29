@@ -3,13 +3,12 @@
 from collections import deque
 
 import pytest
+from test_pty_session import _admit, _pending
 
 from jeff.application.execution.pty_frames import encode_pty_frame
 from jeff.application.execution.pty_session import PtyCancel, PtyInput, PtyRequest
 from jeff.application.execution.pty_terminal import TerminalEnd, TerminalOutput
 from jeff.infrastructure.runtime_execution.pty_worker_session import PtyWorkerSession
-
-from test_pty_session import _admit, _pending
 
 _READY = TerminalOutput("pty fixture ready\n")
 

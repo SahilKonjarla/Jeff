@@ -6,6 +6,7 @@ from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
+from test_compose_lifecycle import _resources, _start, _stop
 
 from jeff.application.compose_lifecycle import (
     BuiltServiceImage,
@@ -31,8 +32,6 @@ from jeff.application.dispatch import ProjectDispatcher
 from jeff.application.runtime import ControlFault
 from jeff.domain.execution import AuthorityState
 from jeff.infrastructure.runtime_dispatch import RuntimeDispatcher
-
-from test_compose_lifecycle import _resources, _start, _stop
 
 
 @pytest.mark.parametrize(

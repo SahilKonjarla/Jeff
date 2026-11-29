@@ -8,10 +8,9 @@ from typing import Literal, Protocol
 
 from pydantic import ValidationError
 
-from jeff.application.compose_lifecycle import BuildFailureStage
+from jeff.application.compose_lifecycle import BuildFailureStage, ServiceStart
 from jeff.application.compose_lifecycle import BuiltServiceImage as BuiltServiceImage
 from jeff.application.compose_lifecycle import ServiceBuild as ServiceBuild
-from jeff.application.compose_lifecycle import ServiceStart
 from jeff.application.execution import DockerBackendFault
 
 

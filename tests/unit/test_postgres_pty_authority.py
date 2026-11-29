@@ -7,6 +7,9 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from test_native_pty import _manifest as _native_manifest
+from test_postgres_service_lifecycle import _Database
+from test_pty_session import _pending
 
 from jeff.application.execution import ReviewFault
 from jeff.application.execution.pty_authority import (
@@ -30,10 +33,6 @@ from jeff.infrastructure.runtime_execution.pty_admission import (
     PtyHandoffIssuer,
 )
 from jeff.infrastructure.runtime_execution.pty_guest_io import admit_guest_session
-
-from test_native_pty import _manifest as _native_manifest
-from test_postgres_service_lifecycle import _Database
-from test_pty_session import _pending
 
 
 @pytest.mark.parametrize(

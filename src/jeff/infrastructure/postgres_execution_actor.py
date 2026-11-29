@@ -6,11 +6,11 @@ from typing import Literal, TypeVar
 from uuid import UUID
 
 from jeff.application.compose_lifecycle import (
+    ExistingServiceAction,
     ServiceAttempt,
     ServiceAuthorityOperation,
     ServiceAuthorityResult,
     ServiceEvent,
-    ExistingServiceAction,
 )
 from jeff.application.execution import (
     AuthorityOperation,
@@ -33,15 +33,14 @@ from jeff.application.execution import (
     ProposalRequestScope,
     ReviewFault,
 )
-from jeff.application.storage import GuardedRuntimeSettings, StorageFault
-from jeff.infrastructure.runtime_state import Ownership
-
 from jeff.application.execution.pty_authority import (
     PtyAuthorityOperation,
     PtyAuthorityResult,
     PtyContainerBirth,
 )
+from jeff.application.storage import GuardedRuntimeSettings, StorageFault
 from jeff.domain.projects import Project
+from jeff.infrastructure.runtime_state import Ownership
 
 from . import postgres_inspection, postgres_pty_authority, postgres_service_lifecycle
 from .postgres_execution import find_authority

@@ -6,11 +6,10 @@ import time
 from uuid import uuid4
 
 import pytest
+from test_compose_lifecycle import _attempt, _resources, _start
 
 from jeff.application.compose_lifecycle import ServiceAttempt, ServiceResources
 from jeff.infrastructure.service_health_relay import LoopbackServiceRelays
-
-from test_compose_lifecycle import _attempt, _resources, _start
 
 
 def test_only_health_is_forwarded_and_shutdown_closes_listener() -> None:

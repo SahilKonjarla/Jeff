@@ -7,6 +7,7 @@ import time
 
 import pytest
 from pydantic import ValidationError
+from test_compose_lifecycle import _start
 
 from jeff.application.compose_service_build import (
     BuiltServiceImage,
@@ -14,8 +15,6 @@ from jeff.application.compose_service_build import (
     ServiceBuild,
 )
 from jeff.application.execution import DockerBackendFault
-
-from test_compose_lifecycle import _start
 
 _SOURCE = b"print('public fixture')\n"
 

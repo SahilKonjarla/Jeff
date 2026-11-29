@@ -143,7 +143,9 @@ def compose_logs_failure(
     ],
 ) -> Failure:
     messages = {
-        "compose_logs_not_configured": "Compose log reads are not enabled for this project and service.",
+        "compose_logs_not_configured": (
+            "Compose log reads are not enabled for this project and service."
+        ),
         "compose_logs_target_unconfirmed": "Compose logs require exactly one confirmed container.",
         "docker_unavailable": "Docker is unavailable at the declared endpoint.",
         "compose_logs_unconfirmed": "Could not confirm Compose logs at the declared endpoint.",

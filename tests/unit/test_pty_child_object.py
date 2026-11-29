@@ -4,7 +4,6 @@ import hashlib
 from pathlib import Path
 
 import pytest
-
 from test_guard_object_build import ROOT, compile_object, sections
 from test_pty_child_policy import _ALLOW, _DENY, _evaluate
 

@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
+from test_pty_session import _pending
 
 from jeff.application.execution.pty_authority import PtyAuthorityOperation
 from jeff.application.execution.pty_session import PtyCancel, PtyInput, PtyRequest
@@ -20,8 +21,6 @@ from jeff.infrastructure.runtime_ipc.pty_session import (
     RpcTerminalAttachment,
     exchange_on_worker,
 )
-
-from test_pty_session import _pending
 from jeff.infrastructure.runtime_ipc.requests import RpcRequest
 
 

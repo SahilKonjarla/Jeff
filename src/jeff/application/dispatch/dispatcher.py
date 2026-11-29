@@ -191,7 +191,9 @@ class ProjectDispatcher:
                     Failure(
                         error=ErrorData(
                             code=f"{prefix}_project_not_registered",
-                            message="Register this project with the running daemon before inspection.",
+                            message=(
+                                "Register this project with the running daemon before inspection."
+                            ),
                         )
                     )
                 )

@@ -54,7 +54,6 @@ from . import postgres_service_lifecycle as services
 from .postgres_results import RESULT_DDL, PostgresExecutionResults
 from .postgres_watches import WATCH_DDL, PostgresWatches
 
-
 if TYPE_CHECKING:
     from jeff.application.execution.pty_authority import PtyAuthorityRecord, PtyAuthorityResult
 

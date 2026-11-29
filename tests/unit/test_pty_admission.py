@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
+from test_pty_session import _pending
 
 from jeff.application.execution.pty_frames import PtyFrameFault
 from jeff.infrastructure.runtime_execution.pty_admission import (
@@ -12,8 +13,6 @@ from jeff.infrastructure.runtime_execution.pty_admission import (
     PtyClaimHandoff,
 )
 from jeff.infrastructure.runtime_execution.pty_guest_io import admit_guest_session
-
-from test_pty_session import _pending
 
 
 @pytest.mark.parametrize("fault", [None, "claim", "challenge", "review", "session", "grant"])

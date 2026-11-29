@@ -4,10 +4,9 @@ import json
 import time
 
 import pytest
+from test_compose_lifecycle import _attempt, _resources, _start
 
 from jeff.infrastructure.docker_cli import service_health
-
-from test_compose_lifecycle import _attempt, _resources, _start
 
 
 @pytest.mark.parametrize(

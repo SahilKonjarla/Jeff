@@ -179,7 +179,8 @@ class NativePtyChild:
 
 
 _NATIVE_LINE = re.compile(
-    rb"(?:native fixture ready|native fixture refused|echo: hello|bye|rows=[0-9]{1,2} columns=[0-9]{2,3})\n"
+    rb"(?:native fixture ready|native fixture refused|echo: hello|bye|"
+    rb"rows=[0-9]{1,2} columns=[0-9]{2,3})\n"
 )
 
 

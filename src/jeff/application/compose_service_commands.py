@@ -9,13 +9,13 @@ from pydantic import Field, StrictBool, model_validator
 
 from jeff.application.compose_lifecycle import (
     Digest,
-    ServiceImagePull,
+    ExistingServiceAction,
     ServiceAction,
-    ServiceBuild,
     ServiceAuthorityOperation,
     ServiceAuthorityRecord,
+    ServiceBuild,
+    ServiceImagePull,
     ServiceStart,
-    ExistingServiceAction,
     _Fact,
 )
 from jeff.application.compose_service_worker import (

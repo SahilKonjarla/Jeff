@@ -8,6 +8,7 @@ from copy import deepcopy
 from uuid import UUID, uuid4
 
 import pytest
+from test_compose_lifecycle import _resources, _start, _stop
 
 from jeff.application.compose_lifecycle import (
     BuiltServiceImage,
@@ -22,8 +23,6 @@ from jeff.application.storage import StorageFault
 from jeff.infrastructure.postgres_execution import find_authority
 from jeff.infrastructure.postgres_service_lifecycle import _attempt
 from jeff.infrastructure.postgres_storage import PostgresStorage
-
-from test_compose_lifecycle import _resources, _start, _stop
 
 
 class _Rows:

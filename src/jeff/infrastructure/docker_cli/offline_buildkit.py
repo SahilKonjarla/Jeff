@@ -12,7 +12,7 @@ from typing import Literal, Protocol
 
 from pydantic import Field, StrictBool
 
-from jeff.application.compose_lifecycle import Digest, ImageID, ResourceIdentity, _Fact
+from jeff.application.compose_lifecycle import ImageID, ResourceIdentity, _Fact
 from jeff.application.compose_service_build import BASE_CONTEXT, BuiltServiceImage, ServiceBuild
 from jeff.application.execution import DockerBackendFault
 

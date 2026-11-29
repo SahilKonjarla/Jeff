@@ -4,20 +4,21 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from test_guard_execution import guarded as _guarded_fixture
+from test_pty_session import _pending
 
+from jeff.application.execution.guard_execution import GuardedExecutionManifest
 from jeff.application.execution.pty_authority import (
     PtyAuthorityRecord,
     PtyAuthorityResult,
     PtyManifest,
 )
-from jeff.application.execution.guard_execution import GuardedExecutionManifest
 from jeff.application.execution.pty_session import PtyCancel, PtyInput, PtyRequest
 from jeff.domain.execution import AuthorityState
 from jeff.infrastructure.runtime_execution import pty_launch as launch
 from jeff.infrastructure.runtime_execution.pty_bootstrap import _CHALLENGE, _HANDOFF
 
-from test_guard_execution import guarded
-from test_pty_session import _pending
+guarded = _guarded_fixture
 
 
 @pytest.mark.parametrize(

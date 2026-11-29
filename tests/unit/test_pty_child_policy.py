@@ -4,7 +4,6 @@ import struct
 from pathlib import Path
 
 import pytest
-
 from test_guard_object_build import ROOT, compile_object, sections
 
 _POLICY = ROOT / "src/jeff/infrastructure/runtime_execution/pty_child_policy.h"

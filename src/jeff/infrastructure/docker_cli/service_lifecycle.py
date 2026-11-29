@@ -9,8 +9,8 @@ from uuid import UUID
 from jeff.application.compose_lifecycle import (
     ResourceIdentity,
     ServiceAction,
-    ServiceBuild,
     ServiceAttempt,
+    ServiceBuild,
     ServiceImagePull,
     ServiceRemove,
     ServiceResources,

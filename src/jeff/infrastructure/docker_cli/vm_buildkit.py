@@ -44,7 +44,8 @@ _PINS = {
     "buildkit-runc": (13331168, "00f9fe709e81e7e16873d3dfa590be4f2193b015b2891b0bed9898c14be79547"),
 }
 _OFFSET = 1048576
-_GUEST_INIT = r"""#!/usr/bin/busybox sh
+_GUEST_INIT = (
+    r"""#!/usr/bin/busybox sh
 set -eu
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME=/root
 B=/usr/bin/busybox
@@ -78,12 +79,16 @@ stage=worker
   --oci-worker-net=host --oci-worker-binary=/usr/bin/buildkit-runc >/proof/buildkit.log 2>&1 &
 worker=$!
 for n in 1 2 3 4 5 6 7 8 9 10; do
-    if "$B" timeout 1 /usr/bin/buildctl --addr unix:///run/buildkit/buildkitd.sock debug workers >/proof/workers 2>&1; then break; fi
-    "$B" kill -0 "$worker"
+"""
+    '    if "$B" timeout 1 /usr/bin/buildctl --addr unix:///run/buildkit/buildkitd.sock '
+    "debug workers >/proof/workers 2>&1; then break; fi\n"
+    r"""    "$B" kill -0 "$worker"
     "$B" sleep 1
 done
-"$B" timeout 2 /usr/bin/buildctl --addr unix:///run/buildkit/buildkitd.sock debug workers >/proof/workers 2>&1
-printf 'JEFF_BK_WORKER_READY\n'
+"""
+    '"$B" timeout 2 /usr/bin/buildctl --addr unix:///run/buildkit/buildkitd.sock '
+    "debug workers >/proof/workers 2>&1\n"
+    r"""printf 'JEFF_BK_WORKER_READY\n'
 stage=build
 "$B" timeout 45 BUILD_COMMAND >/proof/build.log 2>&1
 stage=export
@@ -96,6 +101,7 @@ printf 'JEFF_BK_BUILD_OK\n'
 trap - EXIT
 "$B" poweroff -f
 """
+)
 
 
 def _budget(end: float) -> None:

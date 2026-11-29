@@ -6,6 +6,7 @@ import json
 import time
 
 import pytest
+from test_compose_lifecycle import _start
 
 from jeff.application.compose_service_build import (
     BuiltServiceImage,
@@ -13,8 +14,6 @@ from jeff.application.compose_service_build import (
     ServiceBuild,
 )
 from jeff.infrastructure.docker_cli.service_build import LocalOCIFixtureBuilder, VerifiedLocalBase
-
-from test_compose_lifecycle import _start
 
 
 def _digest(data: bytes) -> str:

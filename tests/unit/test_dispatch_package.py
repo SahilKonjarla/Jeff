@@ -168,7 +168,8 @@ def test_public_service_signatures_remain_identical() -> None:
         ", process_ports: jeff.application.process_ports.ProcessPortsReader | None = None",
         ", process_list: jeff.application.process_ports.ProcessListReader | None = None",
         ", compose_logs: jeff.application.compose_status.ComposeLogsReader | None = None",
-        ", service_commands: jeff.application.compose_service_commands.ServiceCommands | None = None",
+        ", service_commands: jeff.application.compose_service_commands.ServiceCommands"
+        " | None = None",
     ):
         assert addition in signatures[key]
         signatures[key] = signatures[key].replace(addition, "")

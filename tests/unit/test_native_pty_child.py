@@ -236,7 +236,10 @@ def test_native_original_master_joins_shared_worker_session(tmp_path, monkeypatc
     monkeypatch.setattr(native.subprocess, "Popen", spawn)
     child = native.NativePtyChild(tmp_path / "Fixture.app", pin, workspace, journal)
     deadline = time.monotonic() + 2
-    clock = lambda: time.monotonic_ns() // 1_000_000
+
+    def clock() -> int:
+        return time.monotonic_ns() // 1_000_000
+
     grant = NativeTerminalGrant(manifest_digest=manifest.digest)
     session = PtySession(
         session_id=manifest.session_id, owner_instance_id=owner, job_id=job, grant=grant

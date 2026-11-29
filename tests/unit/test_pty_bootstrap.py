@@ -5,6 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from test_pty_session import _pending
 
 from jeff.application.execution.pty_authority import (
     PtyAuthorityRecord,
@@ -24,8 +25,6 @@ from jeff.infrastructure.runtime_execution.pty_bootstrap import (
     GuestPtyBootstrap,
 )
 from jeff.infrastructure.runtime_execution.pty_guest_io import admit_guest_session
-
-from test_pty_session import _pending
 
 _CHOICE = b"c" * 32
 _KEY = b"x" * 32

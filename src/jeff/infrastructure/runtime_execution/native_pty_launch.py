@@ -140,7 +140,10 @@ def open_reviewed_native_pty(
     session = PtySession(
         session_id=manifest.session_id, owner_instance_id=owner, job_id=reviewed.job_id, grant=grant
     )
-    clock = lambda: time.monotonic_ns() // 1_000_000
+
+    def clock() -> int:
+        return time.monotonic_ns() // 1_000_000
+
     admitted = session.admit(grant.digest, owner=owner, job=reviewed.job_id, now_ms=clock())
     return LaunchedPtyLifetime(
         PtyWorkerSession.open(

@@ -28,7 +28,8 @@ def _boot(directory: Path, end: float) -> None:
         "--memory",
         str(_MEMORY),
         "--bootloader",
-        f'linux,kernel={directory}/Image,initrd={directory}/initrd,cmdline="console=hvc0 rdinit=/init"',
+        f"linux,kernel={directory}/Image,initrd={directory}/initrd,"
+        'cmdline="console=hvc0 rdinit=/init"',
         "--device",
         f"virtio-serial,logFilePath={console}",
         "--device",

@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
+from test_compose_lifecycle import _resources, _start
 
 from jeff.application.compose_service_build import BuiltServiceImage, FixtureBuildAdapter
 from jeff.application.execution import DockerBackendFault, DockerCLIIdentity
@@ -18,8 +19,6 @@ from jeff.infrastructure.docker_cli.offline_buildkit import (
 )
 from jeff.infrastructure.docker_cli.service_build import LocalOCIFixtureBuilder
 from jeff.infrastructure.docker_cli.transport import _DockerCLI
-
-from test_compose_lifecycle import _resources, _start
 
 
 def _sha(data: bytes) -> str:

@@ -182,7 +182,7 @@ class GuestDescriptorIO:
             ):
                 self._prefer_master = False
                 try:
-                    # Recheck after polling; the capability, not the returned integer, owns the read.
+                    # Recheck after polling. The capability owns the read, not the integer.
                     data = os.read(self._master.readable_fd(), 1024)
                 except BlockingIOError:
                     continue

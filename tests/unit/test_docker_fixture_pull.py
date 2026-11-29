@@ -5,13 +5,12 @@ import time
 from pathlib import Path
 
 import pytest
+from test_compose_lifecycle import _start
 
 from jeff.application.compose_lifecycle import ServiceImagePull
 from jeff.application.execution import DockerBackendFault, DockerCLIIdentity
 from jeff.infrastructure.docker_cli.service_lifecycle import DockerFixtureService
 from jeff.infrastructure.docker_cli.transport import _DockerCLI
-
-from test_compose_lifecycle import _start
 
 
 @pytest.mark.parametrize(
