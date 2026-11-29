@@ -11,7 +11,9 @@ from contextlib import suppress
 from importlib import import_module
 
 from jeff.application.compose_status import ComposeLogsReader, ComposeStatusReader
-from jeff.application.execution import DockerBackendFault
+from jeff.application.execution import DockerBackendFault, ReviewFault
+from jeff.application.execution.native_pty import NativePtyLaunchCall, NativePtyManifest, NativePtySettings
+from jeff.application.execution.pty_authority import PtyAuthorityOperation
 from jeff.application.execution.ports import FreshExecutionService
 from jeff.application.runtime import (
     DEFAULT_RUNTIME_LIMITS,
@@ -25,6 +27,9 @@ from jeff.infrastructure.native_process_ports import read_process_list, read_pro
 from jeff.infrastructure.postgres_execution_actor import PostgresExecutionActor
 from jeff.infrastructure.postgres_project_actor import PostgresProjectActor
 from jeff.infrastructure.postgres_storage import PostgresStorage
+from jeff.infrastructure.runtime_execution.native_pty_launch import open_reviewed_native_pty
+from jeff.infrastructure.runtime_execution.pty_launch import PtyLaunchCall
+from jeff.infrastructure.runtime_pty_reservation import PtyReservation
 from jeff.infrastructure.runtime_settings import load_or_create_settings
 from jeff.infrastructure.runtime_state import Ownership
 
@@ -114,9 +119,10 @@ async def serve_postgres(
     compose_reader: ComposeStatusReader | None = None
     logs_reader: ComposeLogsReader | None = None
     services: ComposedServiceLifecycle | None = None
+    native_pty: NativePtySettings | None = None
 
     def actor_for_password() -> PostgresProjectActor:
-        nonlocal compose_reader, logs_reader, services
+        nonlocal compose_reader, logs_reader, services, native_pty
         try:
             raw = sys.stdin.buffer.read(513)
             sys.stdin.close()
@@ -143,8 +149,9 @@ async def serve_postgres(
         if isinstance(settings, GuardedRuntimeSettings) and settings.compose_status is not None:
             compose_reader = compose_status_reader(settings.compose_status)
             logs_reader = compose_logs_reader(settings.compose_status)
+        native_pty = settings.native_pty if isinstance(settings, GuardedRuntimeSettings) else None
         if isinstance(settings, GuardedRuntimeSettings) and (
-            settings.backend is not None or settings.service_lifecycle is not None
+            settings.backend is not None or settings.service_lifecycle is not None or native_pty is not None
         ):
             execution_actor = PostgresExecutionActor(
                 owner,
@@ -229,13 +236,41 @@ async def serve_postgres(
 
     server = _runtime.ControlServer(owner, token, identity, actor.snapshot, on_stop=on_stop)
     server.events = events
-    if isinstance(actor, PostgresExecutionActor) and isinstance(configured, _runtime.ExecutionCoordinator):
+    if isinstance(actor, PostgresExecutionActor) and (
+        isinstance(configured, _runtime.ExecutionCoordinator) or native_pty is not None
+    ):
         execution_actor, coordinator = actor, configured
-        server.pty_review = lambda call, deadline: execution_actor.submit_pty_review(call, deadline=deadline)
-        server.pty_start = lambda call, deadline: reserve_reviewed_pty(
-            dispatcher=dispatcher, owner=owner, storage=execution_actor,
-            call=call, execution=coordinator, deadline=deadline,
-        )
+        def review_terminal(call: PtyAuthorityOperation, deadline: float):
+            if isinstance(call.manifest, NativePtyManifest):
+                settings = native_pty
+                if (
+                    settings is None or call.manifest.artifact != settings.artifact
+                    or call.manifest.launch_context != settings.launch_context
+                ):
+                    raise ReviewFault("execution_target_mismatch")
+            return execution_actor.submit_pty_review(call, deadline=deadline)
+
+        server.pty_review = review_terminal
+
+        def start_terminal(call: PtyLaunchCall | NativePtyLaunchCall, deadline: float) -> PtyReservation:
+            if isinstance(call, NativePtyLaunchCall):
+                settings = native_pty
+                if settings is None:
+                    raise DockerBackendFault("docker_authority_required")
+
+                def open_native(end: float):
+                    owner.check()
+                    return open_reviewed_native_pty(settings, execution_actor, identity.instance_id, call, deadline=end)
+
+                return dispatcher.reserve_pty(open_native, deadline=deadline)
+            if not isinstance(coordinator, _runtime.ExecutionCoordinator):
+                raise DockerBackendFault("docker_authority_required")
+            return reserve_reviewed_pty(
+                dispatcher=dispatcher, owner=owner, storage=execution_actor,
+                call=call, execution=coordinator, deadline=deadline,
+            )
+
+        server.pty_start = start_terminal
     maintenance: asyncio.Task[None] | None = None
     try:
         dispatcher.start()

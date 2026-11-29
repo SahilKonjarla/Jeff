@@ -22,6 +22,7 @@ from concurrent.futures import Future
 from jeff.application.execution import ExecutionCancelReply, ExecutionReply, FreshExecutionReply
 from jeff.application.runtime import DEFAULT_RUNTIME_LIMITS, ControlFault, RuntimeIdentityData
 from jeff.application.storage import StorageReadiness
+from jeff.application.execution.native_pty import NativePtyLaunchCall
 from jeff.application.execution.pty_authority import PtyAuthorityOperation, PtyAuthorityResult
 from jeff.infrastructure.runtime_dispatch import RuntimeDispatcher
 from jeff.infrastructure.runtime_execution.pty_launch import PtyLaunchCall
@@ -54,7 +55,7 @@ class ControlServer:
         self._on_stop = on_stop
         self._clock = monotonic
         self.dispatcher: RuntimeDispatcher | None = None
-        self.pty_start: Callable[[PtyLaunchCall, float], PtyReservation] | None = None
+        self.pty_start: Callable[[PtyLaunchCall | NativePtyLaunchCall, float], PtyReservation] | None = None
         self.pty_review: Callable[[PtyAuthorityOperation, float], Future[PtyAuthorityResult]] | None = None
         self.events: RuntimeEvents | None = None
         self._stop_deadline: float | None = None

@@ -5,7 +5,7 @@ from threading import get_ident
 from typing import Literal, Protocol
 
 from jeff.application.execution.pty_frames import encode_pty_frame
-from jeff.application.execution.pty_session import PtyCancel, PtyRequest, PtySession
+from jeff.application.execution.pty_session import NativeTerminalGrant, PtyCancel, PtyRequest, PtySession
 from jeff.application.execution.pty_terminal import TerminalEnd, TerminalOutput
 
 _UNKNOWN = TerminalEnd("unknown")
@@ -107,7 +107,8 @@ class PtyWorkerSession:
             if not isinstance(event, TerminalOutput):
                 raise ValueError("Invalid PTY output event.")
             if not self._ready:
-                if event.text != "pty fixture ready\n":
+                ready = "native fixture ready\n" if isinstance(self._session.grant, NativeTerminalGrant) else "pty fixture ready\n"
+                if event.text != ready:
                     raise ValueError("PTY readiness not confirmed.")
                 self._ready = True
             self._output_bytes += len(event.text)

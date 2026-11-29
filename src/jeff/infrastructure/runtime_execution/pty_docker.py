@@ -109,7 +109,10 @@ class PtyDockerTransport:
     ) -> None:
         target, binding, review = self._target, self._binding, self._review
         p = job.profile
-        artifacts = pty_artifact_paths(p.platform, claim.record.manifest.grant.pty_backend_digest, deadline=deadline)
+        manifest = claim.record.manifest
+        if not isinstance(manifest, PtyManifest):
+            raise DockerBackendFault("docker_authority_required")
+        artifacts = pty_artifact_paths(p.platform, manifest.grant.pty_backend_digest, deadline=deadline)
         if target is None or binding is None or review is None or artifacts != self._artifacts:
             raise DockerBackendFault("docker_policy_mismatch")
         cfg = _mapping(raw.get("Config"))

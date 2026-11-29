@@ -5,11 +5,13 @@ from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4
 
 from jeff.application.execution import ReviewFault
+from jeff.application.execution.native_pty import NativePtyManifest
 from jeff.application.execution.pty_authority import (
     PtyAuthorityOperation,
     PtyAuthorityRecord,
     PtyAuthorityResult,
     PtyContainerBirth,
+    PtyManifest,
 )
 from jeff.domain.execution import AuthorityState
 
@@ -91,7 +93,7 @@ def record_control(
 ) -> None:
     """Bind an observed original birth, then acknowledge stop intent and cleanup in order."""
     expected = storage._pty_control_record
-    if claim is not storage._pty_stop_claim or expected is None:
+    if claim is not storage._pty_stop_claim or expected is None or not isinstance(expected.manifest, PtyManifest):
         raise ReviewFault("execution_conflict")
     birth = PtyContainerBirth.model_validate(birth.model_dump())
     change: dict[str, object]
@@ -114,6 +116,41 @@ def record_control(
             change["claim_state"] = "finished"
     else:
         raise ReviewFault("execution_conflict")
+    _commit_control(storage, claim, expected, change, phase in ("cancelled", "exited"), deadline)
+
+
+def record_native_control(
+    storage: "PostgresStorage", claim: PtyAuthorityResult, pid: int,
+    phase: Literal["started", "intent", "cancelled", "exited"], *,
+    deadline: float, exit_code: int | None = None,
+) -> None:
+    expected = storage._pty_control_record
+    if (
+        claim is not storage._pty_stop_claim or expected is None
+        or not isinstance(expected.manifest, NativePtyManifest)
+        or type(pid) is not int or not 1 <= pid <= 2**31 - 1
+        or (exit_code is not None) != (phase == "exited")
+    ):
+        raise ReviewFault("execution_conflict")
+    if phase == "started" and expected.native_pid is None:
+        change: dict[str, object] = {"native_pid": pid}
+    elif expected.native_pid != pid or expected.exit_phase is not None:
+        raise ReviewFault("execution_conflict")
+    elif phase == "intent" and expected.stop_phase is None:
+        change = {"stop_phase": "intent"}
+    elif phase == "cancelled" and expected.stop_phase == "intent":
+        change = {"stop_phase": "cancelled", "claim_state": "finished"}
+    elif phase == "exited" and expected.stop_phase is None and type(exit_code) is int and 0 <= exit_code <= 255:
+        change = {"exit_phase": "exited", "exit_code": exit_code, "claim_state": "finished"}
+    else:
+        raise ReviewFault("execution_conflict")
+    _commit_control(storage, claim, expected, change, phase in ("cancelled", "exited"), deadline)
+
+
+def _commit_control(
+    storage: "PostgresStorage", claim: PtyAuthorityResult, expected: PtyAuthorityRecord,
+    change: dict[str, object], terminal: bool, deadline: float,
+) -> None:
     # Do not reissue a write whose commit may have reached PostgreSQL.
     storage._pty_stop_claim = None
     storage._pty_control_record = None
@@ -123,6 +160,6 @@ def record_control(
             raise ReviewFault("execution_conflict")
         updated = PtyAuthorityRecord.model_validate(current.model_dump() | change)
         save_authority(connection, updated)
-    if phase not in ("cancelled", "exited"):
+    if not terminal:
         storage._pty_stop_claim = claim
         storage._pty_control_record = updated

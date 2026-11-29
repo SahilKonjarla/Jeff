@@ -1,7 +1,7 @@
 """Durable review and one-time claim facts for an explicitly interactive job."""
 
 from pathlib import Path
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import Field, StrictInt, field_validator, model_validator
@@ -9,6 +9,7 @@ from pydantic import Field, StrictInt, field_validator, model_validator
 from jeff.domain.execution import AuthorityState, fingerprint
 
 from ._model import _Model, absolute_path
+from .native_pty import NativePtyManifest
 from .pty_session import Digest, PtyGrant
 
 
@@ -29,6 +30,9 @@ class PtyManifest(_Model):
         return fingerprint(self.model_dump(mode="json"))
 
 
+InteractiveManifest = Annotated[PtyManifest | NativePtyManifest, Field(discriminator="kind")]
+
+
 class PtyAuthorityOperation(_Model):
     kind: Literal["pty_authority_v1"] = "pty_authority_v1"
     operation: Literal["propose", "approve", "deny", "show", "claim"]
@@ -37,7 +41,7 @@ class PtyAuthorityOperation(_Model):
     canonical_root: Path
     owner_instance_id: UUID
     approval_id: UUID | None = None
-    manifest: PtyManifest | None = None
+    manifest: InteractiveManifest | None = None
     current_manifest_digest: Digest | None = None
 
     @field_validator("canonical_root")
@@ -54,6 +58,8 @@ class PtyAuthorityOperation(_Model):
             != (self.current_manifest_digest is not None)
         ):
             raise ValueError("Incomplete interactive authority operation.")
+        if isinstance(self.manifest, NativePtyManifest) and self.manifest.launch_context is None:
+            raise ValueError("New native terminal reviews must bind their launch context.")
         return self
 
 
@@ -73,7 +79,7 @@ class PtyAuthorityRecord(_Model):
     project_id: UUID
     canonical_root: Path
     owner_instance_id: UUID
-    manifest: PtyManifest
+    manifest: InteractiveManifest
     manifest_digest: Digest
     state: AuthorityState
     created_at_ms: StrictInt = Field(ge=0)
@@ -83,6 +89,7 @@ class PtyAuthorityRecord(_Model):
     claimed_at_ms: StrictInt | None = Field(default=None, ge=0)
     launch_intent_recorded: Literal[True] | None = None
     container_birth: PtyContainerBirth | None = None
+    native_pid: StrictInt | None = Field(default=None, ge=1, le=2**31 - 1, exclude_if=lambda value: value is None)
     stop_phase: Literal["intent", "cancelled"] | None = None
     exit_phase: Literal["remove_intent", "exited"] | None = None
     exit_code: StrictInt | None = Field(default=None, ge=0, le=255)
@@ -90,16 +97,20 @@ class PtyAuthorityRecord(_Model):
     @model_validator(mode="after")
     def coherent(self) -> Self:
         consumed = self.state == AuthorityState.CONSUMED
+        native = isinstance(self.manifest, NativePtyManifest)
+        birth = self.native_pid if native else self.container_birth
         if (
             self.manifest_digest != self.manifest.digest
             or (self.project_id, self.canonical_root)
             != (self.manifest.project_id, self.manifest.canonical_root)
             or self.expires_at_ms <= self.created_at_ms
             or (self.launch_intent_recorded is not None and not consumed)
-            or (self.container_birth is not None and self.launch_intent_recorded is not True)
-            or (self.stop_phase is not None and self.container_birth is None)
+            or (native and (self.container_birth is not None or self.exit_phase == "remove_intent"))
+            or (not native and self.native_pid is not None)
+            or (birth is not None and self.launch_intent_recorded is not True)
+            or (self.stop_phase is not None and birth is None)
             or ((self.exit_phase is None) != (self.exit_code is None))
-            or (self.exit_phase is not None and (self.container_birth is None or self.stop_phase is not None))
+            or (self.exit_phase is not None and (birth is None or self.stop_phase is not None))
             or (self.stop_phase == "cancelled" and self.claim_state != "finished")
             or (self.exit_phase == "exited" and self.claim_state != "finished")
             or any((value is not None) != consumed for value in (

@@ -22,10 +22,13 @@ def _attach_terminal(instance: UUID, job: UUID, session: UUID) -> TerminalAttach
 
 
 def _start_terminal(instance: UUID, payload: bytes) -> dict[str, object]:
+    from pydantic import TypeAdapter
+
+    from jeff.application.execution.native_pty import NativePtyLaunchCall
     from jeff.infrastructure.runtime_execution.pty_launch import PtyLaunchCall
     from jeff.infrastructure.runtime_ipc.pty_session import PtyStartRequest
 
-    call = PtyLaunchCall.model_validate_json(payload)
+    call = TypeAdapter(PtyLaunchCall | NativePtyLaunchCall).validate_json(payload)
     deadline = time.monotonic() + 15
     client = _runtime.RuntimeProjectClient(_runtime._selected_layout)
     result = client.pty_start(PtyStartRequest(expected_instance_id=instance, remaining_ms=15000, call=call), deadline=deadline)

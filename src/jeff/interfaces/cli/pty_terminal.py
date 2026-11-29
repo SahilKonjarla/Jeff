@@ -16,7 +16,7 @@ from uuid import UUID
 
 import typer
 
-from jeff.application.execution.pty_session import PtyCancel, PtyInput, PtyRequest, PtyResize
+from jeff.application.execution.pty_session import NativeTerminalGrant, PtyCancel, PtyInput, PtyRequest, PtyResize
 from jeff.application.execution.pty_terminal import TerminalAttachment, TerminalEnd, TerminalOutput
 from jeff.application.runtime import ControlFault
 
@@ -205,12 +205,18 @@ def register_terminal_attach(
         if not os.isatty(0) or not os.isatty(1):
             typer.echo("A local interactive terminal is required.", err=True)
             raise typer.Exit(1)
+        native = False
         try:
-            result = drive_terminal(attach(instance, job, session), PosixTerminal(0, 1))
+            attachment = attach(instance, job, session)
+            native = isinstance(attachment.session.grant, NativeTerminalGrant)
+            result = drive_terminal(attachment, PosixTerminal(0, 1))
         except (ControlFault, OSError, ValueError):
             result = _UNKNOWN
         if result.outcome == "cancelled":
-            typer.echo("Cancelled; owned container removal confirmed.", err=True)
+            typer.echo(
+                "Cancelled; owned native child exit confirmed." if native
+                else "Cancelled; owned container removal confirmed.", err=True,
+            )
             raise typer.Exit(130)
         if result.outcome == "exited" and result.exit_code is not None:
             raise typer.Exit(result.exit_code)

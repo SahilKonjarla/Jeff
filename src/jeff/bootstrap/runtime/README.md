@@ -45,6 +45,23 @@ Each daemon startup allocates a fresh, empty Docker HOME under that parent. Old 
 
 Health relays are daemon-local. Shutdown closes their listeners and waits for active probes; it does not stop service containers. No relay address is restored from storage.
 
+### M05 native terminal fixture
+
+The optional settings4 `native_pty` declaration pins a signed ARM64 fixture app,
+its binary and Info.plist hashes and code directory hash, and a private working
+directory outside the project. The fixture source is `native_pty_fixture.c` in
+`jeff.infrastructure.runtime_execution`; a signed distributable bundle is not
+included. The verifier requires App Sandbox and no additional entitlements.
+
+Use `terminal-review INSTANCE OPERATION.json` to propose and separately approve
+an exact `native_pty_fixture_v1` manifest. Its launch context includes the working
+directory and the complete fixed `HOME`, `PATH`, and `LC_ALL` environment. Use
+`terminal-start INSTANCE REQUEST.json` with the approved digest, then
+`terminal-attach INSTANCE JOB SESSION` in a local terminal. Only `hello`, `size`,
+and `quit` are supported. Ctrl-C stops only the captured native child. There is no
+shell, arbitrary argv, PID adoption, or unsandboxed fallback. Older proof records
+without launch context are readable but cannot launch.
+
 ### Startup and backup
 
 Run PostgreSQL independently of Jeff. From a zsh terminal, read the password

@@ -147,6 +147,8 @@ class PtyLaunchController:
             deadline = deadline_ms / 1000  # Same monotonic clock epoch as the writer.
             reviewed = self._journal.pty_authority(operation("show"), deadline=deadline).record
             job = GuardedExecutionManifest.model_validate(call.job_manifest.model_dump())
+            if not isinstance(reviewed.manifest, PtyManifest):
+                return reply("refused")
             grant = reviewed.manifest.grant
             if (
                 reviewed.state != AuthorityState.APPROVED or reviewed.owner_instance_id != self._owner
@@ -204,6 +206,8 @@ class PtyLaunchController:
             raise ValueError("Original PTY capture unavailable.")
         self._terminal_spent = True
         record, job = self._live
+        if not isinstance(record.manifest, PtyManifest):
+            raise ValueError("Original Docker PTY review unavailable.")
         self._backend.verify_attachment(capture, record, job, deadline=deadline_ms / 1000)
         session = PtySession(
             session_id=record.manifest.session_id, owner_instance_id=record.owner_instance_id,

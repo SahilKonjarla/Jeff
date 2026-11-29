@@ -149,6 +149,17 @@ class PostgresExecutionActor(PostgresProjectActor):
             write=True,
         )
 
+    def record_native_pty_control(
+        self, claim: PtyAuthorityResult, pid: int,
+        phase: Literal["started", "intent", "cancelled", "exited"], *,
+        deadline: float, exit_code: int | None = None,
+    ) -> None:
+        self._review(
+            lambda end: postgres_pty_authority.record_native_control(
+                self._adapter, claim, pid, phase, deadline=end, exit_code=exit_code,
+            ), deadline, write=True,
+        )
+
     def service_authority(
         self, operation: ServiceAuthorityOperation, *, deadline: float
     ) -> ServiceAuthorityResult:

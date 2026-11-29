@@ -21,6 +21,7 @@ from jeff.application.execution import (
     ExecutionSettings,
     GuardedDockerBackendConfiguration,
 )
+from jeff.application.execution.native_pty import NativePtySettings
 from jeff.application.history import (
     ActivityCode,
     ActivityEvent,
@@ -155,6 +156,8 @@ class GuardedRuntimeSettings(ConfiguredRuntimeSettings):
     service_lifecycle: ServiceLifecycleSettings | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+
+    native_pty: NativePtySettings | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def guarded_profiles(self) -> Self:

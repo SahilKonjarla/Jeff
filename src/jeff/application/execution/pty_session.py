@@ -41,6 +41,22 @@ class PtyGrant(_Model):
         return fingerprint(self.model_dump(mode="json"))
 
 
+class NativeTerminalGrant(_Model):
+    """Live budget projection for the separately reviewed native fixture."""
+
+    kind: Literal["native_pty_fixture_v1"] = "native_pty_fixture_v1"
+    manifest_digest: Digest
+    input_budget: StrictInt = Field(default=256, ge=256, le=256)
+    resize_budget: StrictInt = Field(default=8, ge=8, le=8)
+    lifetime_ms: StrictInt = Field(default=15000, ge=15000, le=15000)
+    rows: Rows = 24
+    columns: Columns = 80
+
+    @property
+    def digest(self) -> str:
+        return fingerprint(self.model_dump(mode="json"))
+
+
 class PtyInput(_Model):
     kind: Literal["input"] = "input"
     data: StrictBytes = Field(min_length=1, max_length=128)
@@ -75,7 +91,7 @@ class PtySession(_Model):
     session_id: UUID
     owner_instance_id: UUID
     job_id: UUID
-    grant: PtyGrant
+    grant: PtyGrant | NativeTerminalGrant
     stage: Stage = "pending"
     admitted_at_ms: Millis | None = None
     observed_at_ms: Millis | None = None

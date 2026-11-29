@@ -135,6 +135,7 @@ class PtyOwnedBackend:
         record = claim.record
         if (
             slot is None or slot is not capture or self._opened or claim.launch_claim is None
+            or not isinstance(record.manifest, PtyManifest)
             or job.fingerprint != record.manifest.grant.job_manifest_digest
             or job.argv != record.manifest.grant.argv
             or (job.profile.project_id, job.profile.canonical_root) != (record.project_id, record.canonical_root)

@@ -9,6 +9,7 @@ from jeff.infrastructure.runtime_execution.pty_launch import PtyLaunchCall
 from pydantic import Field, StrictInt, field_validator, model_validator
 
 from jeff.application.execution._model import _Model
+from jeff.application.execution.native_pty import NativePtyLaunchCall
 from jeff.application.execution.pty_authority import PtyAuthorityOperation, PtyAuthorityRecord
 from jeff.application.execution.pty_session import PtyRequest, PtySession
 from jeff.application.execution.pty_terminal import TerminalAttachment, TerminalEnd, TerminalOutput
@@ -44,7 +45,7 @@ class PtyStartRequest(_Model):
     kind: Literal["pty_start_v1"] = "pty_start_v1"
     expected_instance_id: UUID
     remaining_ms: Annotated[StrictInt, Field(ge=1, le=15000)]
-    call: PtyLaunchCall
+    call: PtyLaunchCall | NativePtyLaunchCall
 
 
 class PtyStartReply(_Model):

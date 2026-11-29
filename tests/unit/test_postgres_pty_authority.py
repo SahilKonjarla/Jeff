@@ -14,11 +14,12 @@ from jeff.application.execution.pty_frames import PtyFrameFault
 from jeff.application.execution.pty_session import PtySession
 from jeff.application.storage import StorageFault
 from jeff.infrastructure.postgres_execution import find_authority, find_service_authority
-from jeff.infrastructure.postgres_pty_authority import pty_authority, record_control, record_launch_intent
+from jeff.infrastructure.postgres_pty_authority import pty_authority, record_control, record_launch_intent, record_native_control
 from jeff.infrastructure.postgres_storage import PostgresStorage
 from jeff.infrastructure.runtime_execution.pty_admission import OneShotPtyAdmission, PtyHandoffIssuer
 from jeff.infrastructure.runtime_execution.pty_guest_io import admit_guest_session
 
+from test_native_pty import _manifest as _native_manifest
 from test_postgres_service_lifecycle import _Database
 from test_pty_session import _pending
 
@@ -164,3 +165,41 @@ def test_interactive_handoff_requires_the_first_acknowledged_commit(
     with pytest.raises(PtyFrameFault, match="acknowledged fresh claim"):
         PtyHandoffIssuer(replay)
     assert not store._launch_claims
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_native_journal_commits_exact_child_without_docker_handoff(monkeypatch, cancel):
+    db = _Database()
+    owner = uuid4()
+    manifest = _native_manifest().model_copy(update={"canonical_root": Path("/fixture")})
+    store = PostgresStorage(lambda: pytest.fail("No PostgreSQL connection"), RuntimeError, owner)
+    monkeypatch.setattr(store, "_transaction", db.transaction)
+    deadline = time.monotonic() + 5
+
+    def call(op, **fields):
+        return pty_authority(store, PtyAuthorityOperation.model_validate(dict(
+            operation=op, request_id=uuid4(), project_id=manifest.project_id,
+            canonical_root=manifest.canonical_root, owner_instance_id=owner, **fields,
+        )), deadline=deadline)
+
+    proposed = call("propose", manifest=manifest, current_manifest_digest=manifest.digest)
+    approval = proposed.record.approval_id
+    fields = {"approval_id": approval, "current_manifest_digest": manifest.digest}
+    call("approve", **fields)
+    fresh = call("claim", **fields)
+    with pytest.raises(PtyFrameFault, match="Native authority"):
+        PtyHandoffIssuer(fresh)
+    record_launch_intent(store, fresh, deadline=deadline)
+    record_native_control(store, fresh, 41, "started", deadline=deadline)
+    with pytest.raises(ReviewFault):
+        record_native_control(store, fresh, 42, "intent", deadline=deadline)
+    if cancel:
+        record_native_control(store, fresh, 41, "intent", deadline=deadline)
+        record_native_control(store, fresh, 41, "cancelled", deadline=deadline)
+    else:
+        record_native_control(store, fresh, 41, "exited", deadline=deadline, exit_code=0)
+    observed = call("show", approval_id=approval)
+    assert observed.launch_claim is None and observed.record.claim_state == "finished"
+    assert observed.record.native_pid == 41 and observed.record.container_birth is None
+    assert observed.record.stop_phase == ("cancelled" if cancel else None)
+    assert observed.record.exit_code == (None if cancel else 0)

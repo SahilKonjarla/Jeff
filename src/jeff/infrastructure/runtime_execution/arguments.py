@@ -11,7 +11,7 @@ from jeff.application.execution import (
 )
 from jeff.application.execution.docker_target import VerifiedDockerTarget
 from jeff.application.execution.prepared_inputs import PreparedInputBinding
-from jeff.application.execution.pty_authority import PtyAuthorityResult
+from jeff.application.execution.pty_authority import PtyAuthorityResult, PtyManifest
 
 from .guard_artifacts import pty_artifact_paths, resource_path
 
@@ -38,6 +38,8 @@ def pty_create_arguments(
 ) -> tuple[str, ...]:
     """Build fixed Create argv; callers must supply a verified staged review and owned claim."""
     record, profile = claim.record, job.profile
+    if not isinstance(record.manifest, PtyManifest):
+        raise DockerBackendFault("docker_authority_required")
     grant = record.manifest.grant
     nonce = labels.get("jeff.nonce", "")
     if (

@@ -12,7 +12,7 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from jeff.application.execution._model import _Model
-from jeff.application.execution.pty_authority import PtyAuthorityResult
+from jeff.application.execution.pty_authority import PtyAuthorityResult, PtyManifest
 from jeff.application.execution.pty_frames import PtyFrameFault
 from jeff.application.execution.pty_session import Digest, PtyGrant, PtySession
 from jeff.domain.execution import canonical_bytes, fingerprint
@@ -67,6 +67,8 @@ class PtyHandoffIssuer:
             "record": claim.record.model_dump(), "launch_claim": claim.launch_claim,
         })
         record = checked.record
+        if not isinstance(record.manifest, PtyManifest):
+            raise PtyFrameFault("Native authority cannot authorize a Docker guest handoff.")
         self.review = PtyApprovalEnvelope(
             action="interactive_pty_v1", approval_id=record.approval_id,
             owner_id=record.owner_instance_id, job_id=record.job_id,

@@ -22,6 +22,7 @@ from jeff.application.execution import (
     GuardedExecutionManifest,
     ReviewFault,
 )
+from jeff.application.execution.native_pty import NativePtyManifest
 from jeff.application.execution.pty_authority import PtyAuthorityOperation, PtyAuthorityRecord
 from jeff.application.storage import StorageFault
 from jeff.domain.execution import AuthorityState, fingerprint
@@ -186,6 +187,7 @@ def decide(
             raise ReviewFault("execution_expired")
         if operation.operation in {"approve", "claim"} and (
             operation.current_manifest_digest != record.manifest_digest
+            or (isinstance(record.manifest, NativePtyManifest) and record.manifest.launch_context is None)
         ):
             raise ReviewFault("execution_target_mismatch")
         if operation.operation == "claim":
