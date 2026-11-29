@@ -75,7 +75,7 @@ class DockerLifecycleCLI(_DockerCLI):
         container_id: str,
         *,
         deadline: float,
-        retain: Callable[[subprocess.Popen[bytes]], None],
+        retain: "Callable[[subprocess.Popen[bytes]], None]",
     ) -> None:
         """Start the original owned container on three pipes; never request a Docker TTY.
 

@@ -50,9 +50,10 @@ class _Capture:
     job: GuardedExecutionManifest | None = None
     nonce: str = ""
     stop_spent: bool = False
-    process: subprocess.Popen[bytes] | None = None
+    # Native fault fixtures replace Popen before importing the daemon runtime.
+    process: "subprocess.Popen[bytes] | None" = None
 
-    def retain_process(self, process: subprocess.Popen[bytes]) -> None:
+    def retain_process(self, process: "subprocess.Popen[bytes]") -> None:
         if self.process is not None:
             raise DockerBackendFault("docker_ownership_unconfirmed")
         self.process = process
