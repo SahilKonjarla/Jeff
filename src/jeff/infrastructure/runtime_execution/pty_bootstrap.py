@@ -53,7 +53,11 @@ class _Exchange:
 
     def _budget(self, deadline_ms: int) -> None:
         now = self._clock()
-        if type(now) is not int or type(deadline_ms) is not int or not max(0, self._last) <= now < deadline_ms:
+        if (
+            type(now) is not int
+            or type(deadline_ms) is not int
+            or not max(0, self._last) <= now < deadline_ms
+        ):
             raise PtyFrameFault("Private bootstrap deadline elapsed or clock is unconfirmed.")
         self._last = now
 
@@ -94,7 +98,10 @@ class ControllerPtyBootstrap(_Exchange):
     """Deliver the key once, after the owning controller has verified its attachment."""
 
     def send(
-        self, issuer: PtyHandoffIssuer, *, deadline_ms: int,
+        self,
+        issuer: PtyHandoffIssuer,
+        *,
+        deadline_ms: int,
         random_bytes: Callable[[int], bytes] = secrets.token_bytes,
     ) -> None:
         self._begin(deadline_ms)
@@ -104,10 +111,17 @@ class ControllerPtyBootstrap(_Exchange):
         key = self._nonce(random_bytes)
         message = issuer.issue(challenge.hex(), key=key)
         payload = message.payload
-        self._write(_HANDOFF.pack(
-            _HANDOFF_MAGIC, key, bytes.fromhex(payload.approval_digest), payload.claim_id.bytes,
-            challenge, bytes.fromhex(message.authenticator),
-        ), deadline_ms)
+        self._write(
+            _HANDOFF.pack(
+                _HANDOFF_MAGIC,
+                key,
+                bytes.fromhex(payload.approval_digest),
+                payload.claim_id.bytes,
+                challenge,
+                bytes.fromhex(message.authenticator),
+            ),
+            deadline_ms,
+        )
 
 
 class GuestPtyBootstrap(_Exchange):
@@ -119,12 +133,16 @@ class GuestPtyBootstrap(_Exchange):
         self._begin(deadline_ms)
         challenge = self._nonce(random_bytes)
         self._write(_CHALLENGE.pack(_CHALLENGE_MAGIC, challenge), deadline_ms)
-        magic, key, review, claim, echoed, tag = _HANDOFF.unpack(self._read(_HANDOFF.size, deadline_ms))
+        magic, key, review, claim, echoed, tag = _HANDOFF.unpack(
+            self._read(_HANDOFF.size, deadline_ms)
+        )
         if magic != _HANDOFF_MAGIC or not any(key) or not hmac.compare_digest(echoed, challenge):
             raise PtyFrameFault("Private bootstrap challenge or header did not match.")
         payload = PtyClaimHandoff(
-            kind="interactive_claim_v1", approval_digest=review.hex(),
-            claim_id=UUID(bytes=claim), guest_challenge=echoed.hex(),
+            kind="interactive_claim_v1",
+            approval_digest=review.hex(),
+            claim_id=UUID(bytes=claim),
+            guest_challenge=echoed.hex(),
         )
         authenticator = tag.hex()
         if not hmac.compare_digest(authenticator, _authenticate(payload, key)):

@@ -10,7 +10,9 @@ from jeff.infrastructure.runtime_execution import pty_attach_io as attachment
 from jeff.infrastructure.runtime_execution.pty_bootstrap import _CHALLENGE, _HANDOFF
 
 
-@pytest.mark.parametrize("fault", [None, "changed", "wrong_mode", "alias", "timeout", "partial", "unverified"])
+@pytest.mark.parametrize(
+    "fault", [None, "changed", "wrong_mode", "alias", "timeout", "partial", "unverified"]
+)
 def test_bootstrap_uses_only_guard_stderr_and_control_input(
     fault: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -51,27 +53,47 @@ def test_bootstrap_uses_only_guard_stderr_and_control_input(
             pipes[10] = 410
         return fault != "timeout"
 
-    monkeypatch.setattr(attachment, "os", SimpleNamespace(
-        O_WRONLY=1, O_RDONLY=0, O_ACCMODE=3, O_NONBLOCK=4, read=read, write=write,
-        fstat=lambda fd: SimpleNamespace(st_mode=stat.S_IFIFO, st_dev=2, st_ino=pipes[fd]),
-    ))
-    monkeypatch.setattr(attachment, "fcntl", SimpleNamespace(
-        F_GETFL=3,
-        fcntl=lambda fd, operation: 5 if fd == 8 or fault == "wrong_mode" and fd == 10 else 4,
-    ))
+    monkeypatch.setattr(
+        attachment,
+        "os",
+        SimpleNamespace(
+            O_WRONLY=1,
+            O_RDONLY=0,
+            O_ACCMODE=3,
+            O_NONBLOCK=4,
+            read=read,
+            write=write,
+            fstat=lambda fd: SimpleNamespace(st_mode=stat.S_IFIFO, st_dev=2, st_ino=pipes[fd]),
+        ),
+    )
+    monkeypatch.setattr(
+        attachment,
+        "fcntl",
+        SimpleNamespace(
+            F_GETFL=3,
+            fcntl=lambda fd, operation: 5 if fd == 8 or fault == "wrong_mode" and fd == 10 else 4,
+        ),
+    )
     monkeypatch.setattr(attachment, "_ready", poll)
     if fault in ("wrong_mode", "alias"):
         with pytest.raises(PtyFrameFault, match="identity is unconfirmed"):
-            attachment.CapturedPtyBootstrapIO(original, clock_ms=lambda: 100, require_verified=verify)
+            attachment.CapturedPtyBootstrapIO(
+                original, clock_ms=lambda: 100, require_verified=verify
+            )
         assert not polls and not reads and not writes
         return
-    adapter = attachment.CapturedPtyBootstrapIO(original, clock_ms=lambda: 100, require_verified=verify)
+    adapter = attachment.CapturedPtyBootstrapIO(
+        original, clock_ms=lambda: 100, require_verified=verify
+    )
     if fault in ("changed", "timeout", "unverified"):
         with pytest.raises(PtyFrameFault, match="challenge is unconfirmed"):
             adapter.read(4, deadline_ms=200)
         assert not reads and not writes
     else:
-        assert adapter.read(4, deadline_ms=200) + adapter.read(len(challenge) - 4, deadline_ms=200) == challenge
+        assert (
+            adapter.read(4, deadline_ms=200) + adapter.read(len(challenge) - 4, deadline_ms=200)
+            == challenge
+        )
         if fault == "partial":
             with pytest.raises(PtyFrameFault, match="write is unconfirmed"):
                 adapter.write(handoff, deadline_ms=200)

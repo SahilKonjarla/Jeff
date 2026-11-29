@@ -111,32 +111,47 @@ def test_dispatch_model_schemas_match_current_runtime_contract() -> None:
             props = call["properties"]
             for operation in ("process.ports", "process.list", "docker.logs", "service.lifecycle"):
                 props["operation"]["enum"].remove(operation)
-            del props["compose_service"], props["service_command"], schema["$defs"]["ServiceCommand"]
+            del (
+                props["compose_service"],
+                props["service_command"],
+                schema["$defs"]["ServiceCommand"],
+            )
             if not schema["$defs"]:
                 del schema["$defs"]
         if name == "DispatchReply":
             status_props = schema["$defs"]["ComposeStatusData"]["properties"]
             del status_props["health"], status_props["published_ports"]
             del schema["$defs"]["PublishedPort"]
-            schema["properties"]["result"]["anyOf"].remove(
-                {"$ref": "#/$defs/ProcessPortsSuccess"}
-            )
-            schema["properties"]["result"]["anyOf"].remove(
-                {"$ref": "#/$defs/ProcessListSuccess"}
-            )
-            schema["properties"]["result"]["anyOf"].remove(
-                {"$ref": "#/$defs/ComposeLogsSuccess"}
-            )
+            schema["properties"]["result"]["anyOf"].remove({"$ref": "#/$defs/ProcessPortsSuccess"})
+            schema["properties"]["result"]["anyOf"].remove({"$ref": "#/$defs/ProcessListSuccess"})
+            schema["properties"]["result"]["anyOf"].remove({"$ref": "#/$defs/ComposeLogsSuccess"})
             schema["properties"]["result"]["anyOf"].remove(
                 {"$ref": "#/$defs/ServiceCommandSuccess"}
             )
             for added in (
-                "NativeListener", "ProcessPortsData", "ProcessPortsSuccess",
-                "ProcessListData", "ProcessListSuccess", "ComposeLogsData", "ComposeLogsSuccess",
-                "ServiceCommandSuccess", "ServiceReview", "ServiceWorkResult", "ServiceStart",
-                "ServiceStop", "ServiceRestart", "ServiceRemove", "ServiceImagePull",
-                "ServiceBuild", "BuiltServiceImage", "ServiceTarget", "ServiceResources",
-                "ResourceIdentity", "HealthRelayEndpoint", "HealthRelayGrant", "AuthorityState",
+                "NativeListener",
+                "ProcessPortsData",
+                "ProcessPortsSuccess",
+                "ProcessListData",
+                "ProcessListSuccess",
+                "ComposeLogsData",
+                "ComposeLogsSuccess",
+                "ServiceCommandSuccess",
+                "ServiceReview",
+                "ServiceWorkResult",
+                "ServiceStart",
+                "ServiceStop",
+                "ServiceRestart",
+                "ServiceRemove",
+                "ServiceImagePull",
+                "ServiceBuild",
+                "BuiltServiceImage",
+                "ServiceTarget",
+                "ServiceResources",
+                "ResourceIdentity",
+                "HealthRelayEndpoint",
+                "HealthRelayGrant",
+                "AuthorityState",
             ):
                 del schema["$defs"][added]
     assert _digest(schemas) == SCHEMA_DIGEST

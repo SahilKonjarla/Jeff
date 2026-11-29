@@ -113,7 +113,9 @@ class RuntimeDispatcher:
         if fresh_factory is None:
             self.initialization.set_result(None)
         self._execution_reserved = False
-        self._queue: queue.Queue[_Work | PtyReservation] = queue.Queue(DEFAULT_RUNTIME_LIMITS.pending_requests)
+        self._queue: queue.Queue[_Work | PtyReservation] = queue.Queue(
+            DEFAULT_RUNTIME_LIMITS.pending_requests
+        )
         self._pty: PtyReservation | None = None
         self._pty_uncertain = False
         self._closing = threading.Event()
@@ -205,14 +207,22 @@ class RuntimeDispatcher:
             return self._pty
 
     def reserve_pty(
-        self, open_session: Callable[[float], OwnedPtyLifetime], *, deadline: float,
+        self,
+        open_session: Callable[[float], OwnedPtyLifetime],
+        *,
+        deadline: float,
     ) -> PtyReservation:
         """Reserve the same execution slot used by ordinary reviewed starts."""
         with self._mutex:
             if (
-                not self._ready or not self.initialization.done() or self.initialization.exception() is not None
-                or self._closing.is_set() or self._draining or self._execution_reserved
-                or self._pty_uncertain or time.monotonic() >= deadline
+                not self._ready
+                or not self.initialization.done()
+                or self.initialization.exception() is not None
+                or self._closing.is_set()
+                or self._draining
+                or self._execution_reserved
+                or self._pty_uncertain
+                or time.monotonic() >= deadline
             ):
                 raise ControlFault("runtime_busy")
             reservation = PtyReservation(open_session, deadline)
@@ -230,7 +240,9 @@ class RuntimeDispatcher:
         with self._mutex:
             fresh = self.fresh
             pty_confirmed = self._pty is None and not self._pty_uncertain
-        return pty_confirmed and (not isinstance(fresh, FreshExecutionControl) or fresh.shutdown_confirmed)
+        return pty_confirmed and (
+            not isinstance(fresh, FreshExecutionControl) or fresh.shutdown_confirmed
+        )
 
     @property
     def cancellation_available(self) -> bool:

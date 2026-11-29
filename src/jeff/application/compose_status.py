@@ -136,8 +136,10 @@ class ComposeLogsReader(Protocol):
 
 def compose_logs_failure(
     code: Literal[
-        "compose_logs_not_configured", "compose_logs_target_unconfirmed",
-        "docker_unavailable", "compose_logs_unconfirmed",
+        "compose_logs_not_configured",
+        "compose_logs_target_unconfirmed",
+        "docker_unavailable",
+        "compose_logs_unconfirmed",
     ],
 ) -> Failure:
     messages = {

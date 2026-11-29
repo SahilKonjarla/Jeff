@@ -18,7 +18,9 @@ from test_compose_lifecycle import _start
     "fault",
     [None, "digest", "config", "registry", "engine", "pull_lost", "image", "platform", "repo"],
 )
-def test_pull_is_exact_and_never_retried(monkeypatch: pytest.MonkeyPatch, fault: str | None) -> None:
+def test_pull_is_exact_and_never_retried(
+    monkeypatch: pytest.MonkeyPatch, fault: str | None
+) -> None:
     cli = object.__new__(_DockerCLI)
     cli.identity = DockerCLIIdentity(path=Path("/fixture/docker"), sha256="a" * 64, size=1)
     start = _start()
@@ -28,7 +30,9 @@ def test_pull_is_exact_and_never_retried(monkeypatch: pytest.MonkeyPatch, fault:
     adapter = DockerFixtureService(cli, start.target, source, configured_start=start)
     digest = "sha256:" + "c" * 64
     action = ServiceImagePull(
-        target=start.target, registry_digest=digest, image_id=start.image_id,
+        target=start.target,
+        registry_digest=digest,
+        image_id=start.image_id,
         platform=start.platform,
         configuration_digest="d" * 64 if fault == "config" else start.configuration_digest,
     )
@@ -37,7 +41,9 @@ def test_pull_is_exact_and_never_retried(monkeypatch: pytest.MonkeyPatch, fault:
     def control(args: tuple[str, ...], *, endpoint: str, deadline: float) -> bytes:
         assert endpoint == start.target.endpoint and deadline > time.monotonic()
         if args[0] == "info":
-            return json.dumps("other-engine" if fault == "engine" else start.target.engine_id).encode()
+            return json.dumps(
+                "other-engine" if fault == "engine" else start.target.engine_id
+            ).encode()
         if args[:2] == ("image", "pull"):
             assert args == ("image", "pull", "--platform", start.platform, "--", action.reference)
             pulls.append(args)
@@ -46,11 +52,15 @@ def test_pull_is_exact_and_never_retried(monkeypatch: pytest.MonkeyPatch, fault:
             return b""
         assert args[:2] == ("image", "inspect") and args[-1] == action.reference
         assert len(pulls) == 1
-        return json.dumps([
-            "sha256:" + "f" * 64 if fault == "image" else start.image_id,
-            "linux", "amd64" if fault == "platform" else "arm64", None,
-            [f"other@{digest}" if fault == "repo" else f"python@{digest}"],
-        ]).encode()
+        return json.dumps(
+            [
+                "sha256:" + "f" * 64 if fault == "image" else start.image_id,
+                "linux",
+                "amd64" if fault == "platform" else "arm64",
+                None,
+                [f"other@{digest}" if fault == "repo" else f"python@{digest}"],
+            ]
+        ).encode()
 
     monkeypatch.setattr(cli, "_socket", lambda _: (1,))
     monkeypatch.setattr(cli, "_control", control)

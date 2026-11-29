@@ -17,7 +17,11 @@ from importlib import import_module
 
 from jeff.application.compose_status import ComposeLogsReader, ComposeStatusReader
 from jeff.application.execution import DockerBackendFault, ReviewFault
-from jeff.application.execution.native_pty import NativePtyLaunchCall, NativePtyManifest, NativePtySettings
+from jeff.application.execution.native_pty import (
+    NativePtyLaunchCall,
+    NativePtyManifest,
+    NativePtySettings,
+)
 from jeff.application.execution.pty_authority import PtyAuthorityOperation
 from jeff.application.execution.ports import FreshExecutionService
 from jeff.application.runtime import (
@@ -156,7 +160,9 @@ async def serve_postgres(
             logs_reader = compose_logs_reader(settings.compose_status)
         native_pty = settings.native_pty if isinstance(settings, GuardedRuntimeSettings) else None
         if isinstance(settings, GuardedRuntimeSettings) and (
-            settings.backend is not None or settings.service_lifecycle is not None or native_pty is not None
+            settings.backend is not None
+            or settings.service_lifecycle is not None
+            or native_pty is not None
         ):
             execution_actor = PostgresExecutionActor(
                 owner,
@@ -245,11 +251,13 @@ async def serve_postgres(
         isinstance(configured, _runtime.ExecutionCoordinator) or native_pty is not None
     ):
         execution_actor, coordinator = actor, configured
+
         def review_terminal(call: PtyAuthorityOperation, deadline: float):
             if isinstance(call.manifest, NativePtyManifest):
                 settings = native_pty
                 if (
-                    settings is None or call.manifest.artifact != settings.artifact
+                    settings is None
+                    or call.manifest.artifact != settings.artifact
                     or call.manifest.launch_context != settings.launch_context
                 ):
                     raise ReviewFault("execution_target_mismatch")
@@ -257,7 +265,9 @@ async def serve_postgres(
 
         server.pty_review = review_terminal
 
-        def start_terminal(call: PtyLaunchCall | NativePtyLaunchCall, deadline: float) -> PtyReservation:
+        def start_terminal(
+            call: PtyLaunchCall | NativePtyLaunchCall, deadline: float
+        ) -> PtyReservation:
             if isinstance(call, NativePtyLaunchCall):
                 settings = native_pty
                 if settings is None:
@@ -265,14 +275,20 @@ async def serve_postgres(
 
                 def open_native(end: float):
                     owner.check()
-                    return open_reviewed_native_pty(settings, execution_actor, identity.instance_id, call, deadline=end)
+                    return open_reviewed_native_pty(
+                        settings, execution_actor, identity.instance_id, call, deadline=end
+                    )
 
                 return dispatcher.reserve_pty(open_native, deadline=deadline)
             if not isinstance(coordinator, _runtime.ExecutionCoordinator):
                 raise DockerBackendFault("docker_authority_required")
             return reserve_reviewed_pty(
-                dispatcher=dispatcher, owner=owner, storage=execution_actor,
-                call=call, execution=coordinator, deadline=deadline,
+                dispatcher=dispatcher,
+                owner=owner,
+                storage=execution_actor,
+                call=call,
+                execution=coordinator,
+                deadline=deadline,
             )
 
         server.pty_start = start_terminal
@@ -297,7 +313,9 @@ async def serve_postgres(
         finally:
             try:
                 if services is not None:
-                    await asyncio.to_thread(services.relays.close_all, deadline=server.stop_deadline)
+                    await asyncio.to_thread(
+                        services.relays.close_all, deadline=server.stop_deadline
+                    )
             except TimeoutError:
                 raise ControlFault("runtime_stop_unconfirmed") from None
         actor.close()

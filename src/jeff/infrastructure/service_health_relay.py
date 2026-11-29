@@ -32,7 +32,11 @@ class _Listener:
 
 def _request_code(request: bytes, port: int) -> int:
     head, delimiter, remainder = request.partition(b"\r\n\r\n")
-    if not delimiter or remainder or any(byte not in b"\r\n\t" and not 32 <= byte <= 126 for byte in head):
+    if (
+        not delimiter
+        or remainder
+        or any(byte not in b"\r\n\t" and not 32 <= byte <= 126 for byte in head)
+    ):
         return 400
     line, *fields = head.split(b"\r\n")
     parts = line.split(b" ")
@@ -89,9 +93,11 @@ def _serve_request(
 def _response(code: int) -> bytes:
     status, body = _ANSWER[code]
     return (
-        f"HTTP/1.1 {code} ".encode("ascii") + status
+        f"HTTP/1.1 {code} ".encode("ascii")
+        + status
         + b"\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nConnection: close"
-        + f"\r\nContent-Length: {len(body)}\r\n\r\n".encode("ascii") + body
+        + f"\r\nContent-Length: {len(body)}\r\n\r\n".encode("ascii")
+        + body
     )
 
 
@@ -118,7 +124,9 @@ class LoopbackServiceRelays:
             raise ValueError("Relay requires the original reviewed start and daemon instance.")
         with self._lock:
             if (
-                self._sealed or attempt.relay_job_id in self._listeners or len(self._listeners) >= 4
+                self._sealed
+                or attempt.relay_job_id in self._listeners
+                or len(self._listeners) >= 4
                 or time.monotonic() >= deadline
             ):
                 raise OSError("Relay is unavailable.")
@@ -143,7 +151,9 @@ class LoopbackServiceRelays:
                             with client:
                                 try:
                                     _serve_request(
-                                        client, port, closing,
+                                        client,
+                                        port,
+                                        closing,
                                         lambda end: self._probe(attempt, resources, end),
                                     )
                                 except OSError:
@@ -162,12 +172,20 @@ class LoopbackServiceRelays:
         if endpoint.owner_instance_id != self._owner:
             return False
         with self._lock:
-            entry = next((item for item in self._listeners.values() if item.port == endpoint.port), None)
-            if entry is None or self._sealed or entry.closing.is_set() or not entry.thread.is_alive():
+            entry = next(
+                (item for item in self._listeners.values() if item.port == endpoint.port), None
+            )
+            if (
+                entry is None
+                or self._sealed
+                or entry.closing.is_set()
+                or not entry.thread.is_alive()
+            ):
                 return False
         deadline = min(deadline, time.monotonic() + 3)
         expected = _response(200)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
+
             def budget() -> None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -178,7 +196,9 @@ class LoopbackServiceRelays:
             client.connect(("127.0.0.1", endpoint.port))
             budget()
             client.sendall(
-                f"GET /health HTTP/1.1\r\nHost: 127.0.0.1:{endpoint.port}\r\nConnection: close\r\n\r\n".encode("ascii")
+                f"GET /health HTTP/1.1\r\nHost: 127.0.0.1:{endpoint.port}\r\nConnection: close\r\n\r\n".encode(
+                    "ascii"
+                )
             )
             observed = bytearray()
             while len(observed) <= len(expected):
@@ -191,8 +211,11 @@ class LoopbackServiceRelays:
                     return False
         with self._lock:
             return (
-                observed == expected and not self._sealed and not entry.closing.is_set()
-                and entry.thread.is_alive() and time.monotonic() < deadline
+                observed == expected
+                and not self._sealed
+                and not entry.closing.is_set()
+                and entry.thread.is_alive()
+                and time.monotonic() < deadline
             )
 
     def close(self, start_job_id: UUID, *, deadline: float) -> None:

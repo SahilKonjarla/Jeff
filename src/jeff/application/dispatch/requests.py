@@ -28,7 +28,13 @@ PROJECT_OPERATIONS: tuple[ProjectCapability, ...] = (
 class ProjectCall(ProjectScope):
     request_id: UUID = Field(default_factory=uuid4)
     operation: Literal[
-        "init", "config", "ask", "docker.status", "docker.logs", "process.ports", "process.list",
+        "init",
+        "config",
+        "ask",
+        "docker.status",
+        "docker.logs",
+        "process.ports",
+        "process.list",
         "service.lifecycle",
     ]
     question: str | None = Field(default=None, max_length=65536)

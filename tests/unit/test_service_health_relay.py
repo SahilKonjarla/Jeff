@@ -34,7 +34,9 @@ def test_only_health_is_forwarded_and_shutdown_closes_listener() -> None:
     endpoint = relay.open(attempt, resources, deadline=time.monotonic() + 2)
 
     def request(
-        method: str = "GET", path: str = "/health", headers: dict[str, str] | None = None,
+        method: str = "GET",
+        path: str = "/health",
+        headers: dict[str, str] | None = None,
     ) -> tuple[int, dict[str, str]]:
         client = http.client.HTTPConnection(endpoint.host, endpoint.port, timeout=2)
         try:

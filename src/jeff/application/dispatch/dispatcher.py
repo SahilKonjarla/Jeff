@@ -164,16 +164,20 @@ class ProjectDispatcher:
                     return reply(service_failure())
             except StorageFault as error:
                 return reply(storage_failure(error.code))
-            return reply(self.service_commands.execute(target, call.request_id, command, absolute_deadline))
+            return reply(
+                self.service_commands.execute(target, call.request_id, command, absolute_deadline)
+            )
         if call.operation in ("process.ports", "process.list"):
             reader = self.process_ports if call.operation == "process.ports" else self.process_list
             prefix = call.operation.replace(".", "_")
             if reader is None:
                 return reply(
-                    Failure(error=ErrorData(
-                        code=f"{prefix}_unavailable",
-                        message="Native process inspection is unavailable.",
-                    ))
+                    Failure(
+                        error=ErrorData(
+                            code=f"{prefix}_unavailable",
+                            message="Native process inspection is unavailable.",
+                        )
+                    )
                 )
             target = self._bind(call, absolute_deadline)
             if isinstance(target, Failure):
@@ -184,16 +188,19 @@ class ProjectDispatcher:
                 return reply(storage_failure(error.code))
             if registered is None:
                 return reply(
-                    Failure(error=ErrorData(
-                        code=f"{prefix}_project_not_registered",
-                        message="Register this project with the running daemon before inspection.",
-                    ))
+                    Failure(
+                        error=ErrorData(
+                            code=f"{prefix}_project_not_registered",
+                            message="Register this project with the running daemon before inspection.",
+                        )
+                    )
                 )
             return reply(reader(target, absolute_deadline))
         if call.operation in ("docker.status", "docker.logs"):
             logs = call.operation == "docker.logs"
             unavailable = (
-                compose_logs_failure("compose_logs_not_configured") if logs
+                compose_logs_failure("compose_logs_not_configured")
+                if logs
                 else compose_status_failure("compose_status_not_configured")
             )
             if (logs and self.compose_logs is None) or (not logs and self.compose_status is None):

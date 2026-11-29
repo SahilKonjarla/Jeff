@@ -63,16 +63,22 @@ class PtyHandoffIssuer:
     def __init__(self, claim: PtyAuthorityResult) -> None:
         if not isinstance(claim, PtyAuthorityResult) or claim.launch_claim is None:
             raise PtyFrameFault("Interactive handoff requires an acknowledged fresh claim.")
-        checked = PtyAuthorityResult.model_validate({
-            "record": claim.record.model_dump(), "launch_claim": claim.launch_claim,
-        })
+        checked = PtyAuthorityResult.model_validate(
+            {
+                "record": claim.record.model_dump(),
+                "launch_claim": claim.launch_claim,
+            }
+        )
         record = checked.record
         if not isinstance(record.manifest, PtyManifest):
             raise PtyFrameFault("Native authority cannot authorize a Docker guest handoff.")
         self.review = PtyApprovalEnvelope(
-            action="interactive_pty_v1", approval_id=record.approval_id,
-            owner_id=record.owner_instance_id, job_id=record.job_id,
-            session_id=record.manifest.session_id, grant=record.manifest.grant,
+            action="interactive_pty_v1",
+            approval_id=record.approval_id,
+            owner_id=record.owner_instance_id,
+            job_id=record.job_id,
+            session_id=record.manifest.session_id,
+            grant=record.manifest.grant,
         )
         self._claim_id = checked.launch_claim
         self._worker = get_ident()
@@ -84,8 +90,10 @@ class PtyHandoffIssuer:
         if claim_id is None:
             raise PtyFrameFault("Interactive claim was already used for issuance.")
         payload = PtyClaimHandoff(
-            kind="interactive_claim_v1", approval_digest=self.review.digest,
-            claim_id=claim_id, guest_challenge=guest_challenge,
+            kind="interactive_claim_v1",
+            approval_digest=self.review.digest,
+            claim_id=claim_id,
+            guest_challenge=guest_challenge,
         )
         return AuthenticatedPtyHandoff(payload=payload, authenticator=_authenticate(payload, key))
 
@@ -93,9 +101,12 @@ class PtyHandoffIssuer:
 def stage_pty_review(directory: Path, claim: PtyAuthorityResult, *, deadline: float) -> Path:
     """Create the guest's bounded review file once inside a private worker directory."""
     issuer = PtyHandoffIssuer(claim)
-    payload = canonical_bytes({
-        "approval": issuer.review.model_dump(mode="json"), "claim_id": str(claim.launch_claim),
-    })
+    payload = canonical_bytes(
+        {
+            "approval": issuer.review.model_dump(mode="json"),
+            "claim_id": str(claim.launch_claim),
+        }
+    )
     if len(payload) > 8192 or time.monotonic() >= deadline:
         raise PtyFrameFault("Interactive review staging refused.")
     name = "pty_review.json"
@@ -107,8 +118,10 @@ def stage_pty_review(directory: Path, claim: PtyAuthorityResult, *, deadline: fl
             if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
                 raise PtyFrameFault("Interactive review staging refused.")
             fd = os.open(
-                name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                0o600, dir_fd=parent,
+                name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                0o600,
+                dir_fd=parent,
             )
             try:
                 if os.write(fd, payload) != len(payload):
@@ -136,13 +149,19 @@ class OneShotPtyAdmission:
     """
 
     def __init__(
-        self, reviewed: PtyApprovalEnvelope, *, expected_claim_id: UUID,
-        guest_challenge: str, authenticated_handoff: PtyClaimHandoff,
+        self,
+        reviewed: PtyApprovalEnvelope,
+        *,
+        expected_claim_id: UUID,
+        guest_challenge: str,
+        authenticated_handoff: PtyClaimHandoff,
     ) -> None:
         self._reviewed = PtyApprovalEnvelope.model_validate(reviewed.model_dump())
         self._expected = PtyClaimHandoff(
-            kind="interactive_claim_v1", approval_digest=self._reviewed.digest,
-            claim_id=expected_claim_id, guest_challenge=guest_challenge,
+            kind="interactive_claim_v1",
+            approval_digest=self._reviewed.digest,
+            claim_id=expected_claim_id,
+            guest_challenge=guest_challenge,
         )
         try:
             if not isinstance(authenticated_handoff, PtyClaimHandoff):
@@ -156,8 +175,13 @@ class OneShotPtyAdmission:
 
     @classmethod
     def authenticate(
-        cls, reviewed: PtyApprovalEnvelope, *, expected_claim_id: UUID, guest_challenge: str,
-        message: AuthenticatedPtyHandoff, key: bytes,
+        cls,
+        reviewed: PtyApprovalEnvelope,
+        *,
+        expected_claim_id: UUID,
+        guest_challenge: str,
+        message: AuthenticatedPtyHandoff,
+        key: bytes,
     ) -> "OneShotPtyAdmission":
         """Verify the private channel payload; key exchange and expiry remain external."""
         try:
@@ -167,7 +191,9 @@ class OneShotPtyAdmission:
         if not hmac.compare_digest(checked.authenticator, _authenticate(checked.payload, key)):
             raise PtyFrameFault("Invalid interactive claim authenticator.")
         return cls(
-            reviewed, expected_claim_id=expected_claim_id, guest_challenge=guest_challenge,
+            reviewed,
+            expected_claim_id=expected_claim_id,
+            guest_challenge=guest_challenge,
             authenticated_handoff=checked.payload,
         )
 
@@ -183,14 +209,18 @@ class OneShotPtyAdmission:
             raise PtyFrameFault("Interactive session facts are invalid.") from None
         review = self._reviewed
         if (
-            handoff != self._expected or pending.stage != "pending"
+            handoff != self._expected
+            or pending.stage != "pending"
             or (pending.owner_instance_id, pending.job_id, pending.session_id)
             != (review.owner_id, review.job_id, review.session_id)
             or pending.grant != review.grant
         ):
             raise PtyFrameFault("Interactive claim handoff does not match the reviewed session.")
         return VerifiedPtyAdmission(
-            owner_id=review.owner_id, job_id=review.job_id, session_id=review.session_id,
-            grant_digest=review.grant.digest, job_manifest_digest=review.grant.job_manifest_digest,
+            owner_id=review.owner_id,
+            job_id=review.job_id,
+            session_id=review.session_id,
+            grant_digest=review.grant.digest,
+            job_manifest_digest=review.grant.job_manifest_digest,
             backend_digest=review.grant.pty_backend_digest,
         )

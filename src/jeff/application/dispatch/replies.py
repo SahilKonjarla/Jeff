@@ -74,8 +74,14 @@ class DispatchReply(_DispatchModel):
     identity: RuntimeIdentityData
     accepted: StrictBool | None = False
     result: (
-        Success | QuestionSuccess | ComposeStatusSuccess | ComposeLogsSuccess
-        | ProcessPortsSuccess | ProcessListSuccess | ServiceCommandSuccess | Failure
+        Success
+        | QuestionSuccess
+        | ComposeStatusSuccess
+        | ComposeLogsSuccess
+        | ProcessPortsSuccess
+        | ProcessListSuccess
+        | ServiceCommandSuccess
+        | Failure
     )
     receipt: Receipt | None = None
 

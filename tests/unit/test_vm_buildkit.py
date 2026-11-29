@@ -10,6 +10,7 @@ import pytest
 from jeff.application.compose_service_build import _context
 from jeff.application.execution import DockerBackendFault
 from jeff.infrastructure.docker_cli import vm_buildkit as vm
+from jeff.infrastructure.docker_cli.vm_buildkit_boot import _MARKERS
 
 from test_compose_lifecycle import _start
 
@@ -44,9 +45,9 @@ def test_vm_device_list_has_no_network_or_host_mounts(tmp_path, monkeypatch, sta
         assert options["env"] == {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "LC_ALL": "C"}
         if stage != "vm_boot":
             markers = (
-                vm._MARKERS
+                _MARKERS
                 if stage is None
-                else vm._MARKERS[:2] + (b"JEFF_BK_FAIL:" + stage.removeprefix("guest_").encode(),)
+                else _MARKERS[:2] + (b"JEFF_BK_FAIL:" + stage.removeprefix("guest_").encode(),)
             )
             (tmp_path / "console.log").write_bytes(b"\r\n".join(markers) + b"\r\n")
         return SimpleNamespace(poll=lambda: 0 if stage is None else 1)
@@ -73,8 +74,11 @@ def test_production_staging_packages_the_exact_base_and_context(tmp_path, monkey
     archive = {"oci-layout": b'{"imageLayoutVersion":"1.0.0"}', "index.json": b"base index"}
     base = vm.VerifiedLocalBase(archive, "sha256:" + "e" * 64)
     monkeypatch.setattr(
-        vm, "_artifact", lambda _root, name, _end, *, retain: gzip.compress(b"vendor initrd")
-        if name == "initramfs-virt" else name.encode(),
+        vm,
+        "_artifact",
+        lambda _root, name, _end, *, retain: (
+            gzip.compress(b"vendor initrd") if name == "initramfs-virt" else name.encode()
+        ),
     )
     vm._stage(tmp_path, tmp_path, base, action, _context(b"fixture"), time.monotonic() + 2)
     assert (tmp_path / "vfkit").stat().st_mode & 0o777 == 0o500

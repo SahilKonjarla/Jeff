@@ -152,7 +152,8 @@ def render(
                 typer.echo(f"Build stopped at: {review.build_failure_stage}", err=True)
             if review.outcome in ("unknown", "container_removed"):
                 message = (
-                    "Network removal unconfirmed" if review.outcome == "container_removed"
+                    "Network removal unconfirmed"
+                    if review.outcome == "container_removed"
                     else "Outcome unknown"
                 )
                 typer.echo(f"{message}; do not replay. Request: {review.request_id}", err=True)

@@ -11,26 +11,26 @@ from .transport import _DockerCLI
 
 _ENGINE = "{{json .ID}}"
 _CONTAINER = (
-    '[{{json .Id}},{{json .Created}},{{json .Image}},{{json .State.Running}},'
-    '{{json .HostConfig.PublishAllPorts}},{{json .HostConfig.PortBindings}},'
-    '{{json .NetworkSettings.Ports}},'
-    '[{{range .NetworkSettings.Networks}}{{json .NetworkID}},{{end}}null]]'
+    "[{{json .Id}},{{json .Created}},{{json .Image}},{{json .State.Running}},"
+    "{{json .HostConfig.PublishAllPorts}},{{json .HostConfig.PortBindings}},"
+    "{{json .NetworkSettings.Ports}},"
+    "[{{range .NetworkSettings.Networks}}{{json .NetworkID}},{{end}}null]]"
 )
 _NETWORK = (
-    '[{{json .Id}},{{json .Created}},{{json .Internal}},{{json .Driver}},'
-    '[{{range $id, $entry := .Containers}}{{json $id}},{{end}}null]]'
+    "[{{json .Id}},{{json .Created}},{{json .Internal}},{{json .Driver}},"
+    "[{{range $id, $entry := .Containers}}{{json $id}},{{end}}null]]"
 )
 # Fixed code, destination and path. Do not relay status lines, headers or response bodies.
 _PROBE = (
-    'import contextlib,http.client,signal,sys\n'
-    'signal.alarm(1)\n'
-    'try:\n'
-    '    with contextlib.closing('
+    "import contextlib,http.client,signal,sys\n"
+    "signal.alarm(1)\n"
+    "try:\n"
+    "    with contextlib.closing("
     'http.client.HTTPConnection("127.0.0.1",8000,timeout=0.75)) as connection:\n'
     '        connection.request("GET","/health")\n'
-    '        with connection.getresponse() as response:\n'
+    "        with connection.getresponse() as response:\n"
     '            sys.stdout.write("healthy" if response.status == 200 else "unhealthy")\n'
-    'except (OSError,http.client.HTTPException):\n'
+    "except (OSError,http.client.HTTPException):\n"
     '    sys.stdout.write("unhealthy")\n'
 )
 
@@ -66,7 +66,9 @@ class DockerServiceHealthProbe(_DockerCLI):
                 return False
             container = resources.container
             network = resources.network
-            observed = _json(query("container", "inspect", "--format", _CONTAINER, "--", container.id))
+            observed = _json(
+                query("container", "inspect", "--format", _CONTAINER, "--", container.id)
+            )
             if not isinstance(observed, list) or len(observed) != 8:
                 return False
             if (
@@ -80,15 +82,29 @@ class DockerServiceHealthProbe(_DockerCLI):
                 return False
             result = _json(query("network", "inspect", "--format", _NETWORK, "--", network.id))
             if (
-                not isinstance(result, list) or len(result) != 5
+                not isinstance(result, list)
+                or len(result) != 5
                 or result[:2] != [network.id, network.created_at]
-                or result[2] is not True or result[3:] != ["bridge", [container.id, None]]
+                or result[2] is not True
+                or result[3:] != ["bridge", [container.id, None]]
             ):
                 return False
-            return query(
-                "container", "exec", "--user", "65534:65534", "--", container.id,
-                "/usr/local/bin/python", "-I", "-B", "-c", _PROBE,
-            ) == b"healthy"
+            return (
+                query(
+                    "container",
+                    "exec",
+                    "--user",
+                    "65534:65534",
+                    "--",
+                    container.id,
+                    "/usr/local/bin/python",
+                    "-I",
+                    "-B",
+                    "-c",
+                    _PROBE,
+                )
+                == b"healthy"
+            )
         except (DockerBackendFault, ValueError, RecursionError):
             return False
 

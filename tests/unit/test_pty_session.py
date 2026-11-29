@@ -17,17 +17,25 @@ from jeff.application.execution.pty_session import (
 
 def _pending() -> PtySession:
     return PtySession(
-        session_id=uuid4(), owner_instance_id=uuid4(), job_id=uuid4(),
+        session_id=uuid4(),
+        owner_instance_id=uuid4(),
+        job_id=uuid4(),
         grant=PtyGrant(
-            job_manifest_digest="a" * 64, pty_backend_digest="b" * 64,
-            input_budget=4, resize_budget=1, lifetime_ms=1000,
+            job_manifest_digest="a" * 64,
+            pty_backend_digest="b" * 64,
+            input_budget=4,
+            resize_budget=1,
+            lifetime_ms=1000,
         ),
     )
 
 
 def _admit(pending: PtySession) -> PtySession:
     return pending.admit(
-        pending.grant.digest, owner=pending.owner_instance_id, job=pending.job_id, now_ms=100,
+        pending.grant.digest,
+        owner=pending.owner_instance_id,
+        job=pending.job_id,
+        now_ms=100,
     )
 
 

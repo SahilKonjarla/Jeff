@@ -60,8 +60,12 @@ class FixtureBuildAdapter:
     """Prepare a bounded review and dispatch only the exact approved context."""
 
     def __init__(
-        self, start: ServiceStart, source: bytes, *, worker_digest: str,
-        local_builder: LocalFixtureBuilder | None = None
+        self,
+        start: ServiceStart,
+        source: bytes,
+        *,
+        worker_digest: str,
+        local_builder: LocalFixtureBuilder | None = None,
     ) -> None:
         start = ServiceStart.model_validate(start.model_dump())
         if (start.target.project, start.target.service) != ("sandbox-project", "api"):
@@ -97,7 +101,10 @@ class FixtureBuildAdapter:
             approved = ServiceBuild.model_validate(approved.model_dump())
         except ValidationError:
             raise DockerBackendFault("docker_target_mismatch") from None
-        if approved != self.manifest(no_cache=approved.no_cache) or approved.digest != reviewed_digest:
+        if (
+            approved != self.manifest(no_cache=approved.no_cache)
+            or approved.digest != reviewed_digest
+        ):
             raise DockerBackendFault("docker_target_mismatch")
         if self._builder is None:
             raise DockerBackendFault("docker_unsupported")

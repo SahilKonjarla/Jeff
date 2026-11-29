@@ -157,7 +157,9 @@ class GuardedRuntimeSettings(ConfiguredRuntimeSettings):
         default=None, exclude_if=lambda v: v is None
     )
 
-    native_pty: NativePtySettings | None = Field(default=None, exclude_if=lambda value: value is None)
+    native_pty: NativePtySettings | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def guarded_profiles(self) -> Self:

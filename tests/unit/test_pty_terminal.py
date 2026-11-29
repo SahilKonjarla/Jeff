@@ -5,7 +5,13 @@ from uuid import uuid4
 import pytest
 from typer.testing import CliRunner
 
-from jeff.application.execution.pty_session import PtyCancel, PtyGrant, PtyInput, PtyResize, PtySession
+from jeff.application.execution.pty_session import (
+    PtyCancel,
+    PtyGrant,
+    PtyInput,
+    PtyResize,
+    PtySession,
+)
 from jeff.application.execution.pty_terminal import TerminalEnd, TerminalOutput
 from jeff.interfaces.cli.app import create_app
 from jeff.interfaces.cli.pty_terminal import PosixTerminal, drive_terminal
@@ -46,8 +52,12 @@ class FakeTerminal:
 class FakeAttachment:
     def __init__(self, events=(), *, ack="accepted", **grant_fields):
         grant = PtyGrant(job_manifest_digest="a" * 64, pty_backend_digest="b" * 64, **grant_fields)
-        session = PtySession(session_id=uuid4(), owner_instance_id=uuid4(), job_id=uuid4(), grant=grant)
-        self.session = session.admit(grant.digest, owner=session.owner_instance_id, job=session.job_id, now_ms=100)
+        session = PtySession(
+            session_id=uuid4(), owner_instance_id=uuid4(), job_id=uuid4(), grant=grant
+        )
+        self.session = session.admit(
+            grant.digest, owner=session.owner_instance_id, job=session.job_id, now_ms=100
+        )
         self.events = deque(events)
         self.requests = []
         self.ack = ack
@@ -71,7 +81,9 @@ def test_render_input_resize_and_owned_cancel():
     assert drive_terminal(attachment, terminal, clock=lambda: 101) == end
     assert [r.sequence for r in attachment.requests] == [1, 2, 3]
     assert [r.action for r in attachment.requests] == [
-        PtyResize(rows=40, columns=120), PtyInput(data=b"hello\n"), PtyCancel(),
+        PtyResize(rows=40, columns=120),
+        PtyInput(data=b"hello\n"),
+        PtyCancel(),
     ]
     assert terminal.output == ["pty fixture ready\n"]
     assert terminal.restored
@@ -109,7 +121,9 @@ def test_posix_terminal_restores_settings_on_exception(monkeypatch):
     monkeypatch.setattr(f"{module}.os.isatty", lambda _fd: True)
     monkeypatch.setattr(f"{module}.termios.tcgetattr", lambda _fd: original)
     monkeypatch.setattr(f"{module}.tty.setraw", lambda fd, mode: calls.append((fd, mode)))
-    monkeypatch.setattr(f"{module}.termios.tcsetattr", lambda fd, mode, state: calls.append((fd, mode, state)))
+    monkeypatch.setattr(
+        f"{module}.termios.tcsetattr", lambda fd, mode, state: calls.append((fd, mode, state))
+    )
     with pytest.raises(OSError), PosixTerminal(3, 4).activate():
         raise OSError("synthetic failure")
     assert len(calls) == 2

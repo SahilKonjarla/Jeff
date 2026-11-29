@@ -32,7 +32,10 @@ def encode_pty_frame(request: PtyRequest) -> bytes:
         kind, payload = 2, _SIZE.pack(action.rows, action.columns)
     else:
         raise PtyFrameFault("Cancellation is not a PTY frame.")
-    return _HEADER.pack(_MAGIC, kind, request.session_id.bytes, request.sequence, len(payload)) + payload
+    return (
+        _HEADER.pack(_MAGIC, kind, request.session_id.bytes, request.sequence, len(payload))
+        + payload
+    )
 
 
 PTY_HEADER_BYTES = _HEADER.size
@@ -44,7 +47,8 @@ def pty_payload_length(header: bytes) -> int:
         raise PtyFrameFault("Invalid PTY header length.")
     magic, kind, _, sequence, length = _HEADER.unpack(header)
     if (
-        magic != _MAGIC or not 1 <= sequence <= 8192
+        magic != _MAGIC
+        or not 1 <= sequence <= 8192
         or not ((kind == 1 and 1 <= length <= _MAX_PAYLOAD) or (kind == 2 and length == _SIZE.size))
     ):
         raise PtyFrameFault("Invalid PTY header.")
@@ -58,7 +62,7 @@ def decode_pty_frame(frame: bytes) -> PtyRequest:
     magic, kind, session, sequence, length = _HEADER.unpack_from(frame)
     if magic != _MAGIC or length != len(frame) - _HEADER.size:
         raise PtyFrameFault("Invalid PTY header.")
-    payload = frame[_HEADER.size:]
+    payload = frame[_HEADER.size :]
     try:
         action: PtyInput | PtyResize
         if kind == 1:
@@ -73,7 +77,9 @@ def decode_pty_frame(frame: bytes) -> PtyRequest:
         raise PtyFrameFault("Invalid PTY frame payload.") from None
 
 
-def accept_pty_frame(session: PtySession, frame: bytes, *, now_ms: int) -> tuple[PtySession, PtyRequest]:
+def accept_pty_frame(
+    session: PtySession, frame: bytes, *, now_ms: int
+) -> tuple[PtySession, PtyRequest]:
     """Check the admitted session and sequence before returning a dispatchable request."""
     request = decode_pty_frame(frame)
     try:

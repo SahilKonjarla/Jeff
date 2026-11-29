@@ -3,7 +3,14 @@
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import Field, StrictBytes, StrictInt, StringConstraints, field_validator, model_validator
+from pydantic import (
+    Field,
+    StrictBytes,
+    StrictInt,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from jeff.domain.execution import fingerprint
 
@@ -116,7 +123,8 @@ class PtySession(_Model):
             ):
                 raise ValueError("Pending sessions cannot assert live observations.")
         elif (
-            self.admitted_at_ms is None or self.observed_at_ms is None
+            self.admitted_at_ms is None
+            or self.observed_at_ms is None
             or self.observed_at_ms < self.admitted_at_ms
         ):
             raise ValueError("Admitted sessions require a monotonic clock anchor.")
@@ -128,15 +136,19 @@ class PtySession(_Model):
     def admit(self, reviewed_digest: str, *, owner: UUID, job: UUID, now_ms: int) -> Self:
         """Record an externally confirmed fresh admission; this does not claim a job."""
         if self.stage != "pending" or (owner, job, reviewed_digest) != (
-            self.owner_instance_id, self.job_id, self.grant.digest
+            self.owner_instance_id,
+            self.job_id,
+            self.grant.digest,
         ):
             raise ValueError("PTY admission does not match the reviewed owner and job.")
         return self._update(stage="active", admitted_at_ms=now_ms, observed_at_ms=now_ms)
 
     def _check_clock(self, now_ms: int) -> int:
         if (
-            self.admitted_at_ms is None or self.observed_at_ms is None
-            or type(now_ms) is not int or now_ms < self.observed_at_ms
+            self.admitted_at_ms is None
+            or self.observed_at_ms is None
+            or type(now_ms) is not int
+            or now_ms < self.observed_at_ms
         ):
             raise ValueError("PTY clock is unconfirmed.")
         return now_ms - self.admitted_at_ms
@@ -160,7 +172,10 @@ class PtySession(_Model):
         return self._update(resizes_used=self.resizes_used + 1, **common)
 
     def finish(
-        self, outcome: Literal["exited", "cancelled", "unknown"], *, now_ms: int,
+        self,
+        outcome: Literal["exited", "cancelled", "unknown"],
+        *,
+        now_ms: int,
         exit_code: int | None = None,
     ) -> Self:
         """Record a controller observation; cancellation requested is not cancellation proven."""

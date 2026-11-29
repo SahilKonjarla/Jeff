@@ -20,8 +20,12 @@ from test_pty_session import _pending
 def test_interactive_claim_handoff_is_exact_and_single_use(fault: str | None) -> None:
     pending = _pending()
     review = PtyApprovalEnvelope(
-        action="interactive_pty_v1", approval_id=uuid4(), owner_id=pending.owner_instance_id,
-        job_id=pending.job_id, session_id=pending.session_id, grant=pending.grant,
+        action="interactive_pty_v1",
+        approval_id=uuid4(),
+        owner_id=pending.owner_instance_id,
+        job_id=pending.job_id,
+        session_id=pending.session_id,
+        grant=pending.grant,
     )
     claim = uuid4()
     challenge = "d" * 64
@@ -32,7 +36,10 @@ def test_interactive_claim_handoff_is_exact_and_single_use(fault: str | None) ->
         guest_challenge="e" * 64 if fault == "challenge" else challenge,
     )
     verifier = OneShotPtyAdmission(
-        review, expected_claim_id=claim, guest_challenge=challenge, authenticated_handoff=handoff,
+        review,
+        expected_claim_id=claim,
+        guest_challenge=challenge,
+        authenticated_handoff=handoff,
     )
     if fault is None:
         assert admit_guest_session(pending, verifier, now_ms=100).stage == "active"
@@ -41,9 +48,11 @@ def test_interactive_claim_handoff_is_exact_and_single_use(fault: str | None) ->
         if fault == "session":
             candidate = pending.model_copy(update={"session_id": uuid4()})
         if fault == "grant":
-            candidate = pending.model_copy(update={
-                "grant": pending.grant.model_copy(update={"input_budget": 8}),
-            })
+            candidate = pending.model_copy(
+                update={
+                    "grant": pending.grant.model_copy(update={"input_budget": 8}),
+                }
+            )
         with pytest.raises(PtyFrameFault, match="does not match"):
             admit_guest_session(candidate, verifier, now_ms=100)
     with pytest.raises(PtyFrameFault, match="already consumed"):
@@ -53,8 +62,11 @@ def test_interactive_claim_handoff_is_exact_and_single_use(fault: str | None) ->
 def test_ordinary_job_shaped_facts_cannot_be_parsed_as_interactive_authority() -> None:
     pending = _pending()
     payload = {
-        "approval_id": uuid4(), "owner_id": pending.owner_instance_id,
-        "job_id": pending.job_id, "session_id": pending.session_id, "grant": pending.grant,
+        "approval_id": uuid4(),
+        "owner_id": pending.owner_instance_id,
+        "job_id": pending.job_id,
+        "session_id": pending.session_id,
+        "grant": pending.grant,
     }
     with pytest.raises(ValidationError):
         PtyApprovalEnvelope.model_validate(payload)

@@ -25,7 +25,9 @@ def test_round_trip_only_input_or_resize(action: PtyInput | PtyResize) -> None:
     assert decode_pty_frame(encoded) == request
 
 
-@pytest.mark.parametrize("fault", ["magic", "kind", "short", "trailing", "control", "size", "sequence"])
+@pytest.mark.parametrize(
+    "fault", ["magic", "kind", "short", "trailing", "control", "size", "sequence"]
+)
 def test_malformed_frames_do_not_decode(fault: str) -> None:
     request = _request(_pending(), PtyInput(data=b"x"))
     frame = encode_pty_frame(request)

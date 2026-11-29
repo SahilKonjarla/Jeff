@@ -81,9 +81,7 @@ def _decode_authority(payload: object) -> AuthorityRow:
     return AuthorityRecord.model_validate(payload)
 
 
-def _find_authority(
-    connection: "Connection", key: UUID, *, by_claim: bool
-) -> AuthorityRow:
+def _find_authority(connection: "Connection", key: UUID, *, by_claim: bool) -> AuthorityRow:
     column = "claim_id" if by_claim else "approval_id"
     row = connection.execute(
         f"SELECT payload FROM jeff_proof.authorities WHERE {column}=%s", (key,)
@@ -106,9 +104,7 @@ def _registered(connection: "Connection", project: UUID, root: Path) -> bool:
     )
 
 
-def save_authority(
-    connection: "Connection", record: AuthorityRow
-) -> None:
+def save_authority(connection: "Connection", record: AuthorityRow) -> None:
     connection.execute(
         "UPDATE jeff_proof.authorities SET claim_id=%s,payload=%s::jsonb WHERE approval_id=%s",
         (record.claim_id, record.model_dump_json(), record.approval_id),
@@ -117,32 +113,51 @@ def save_authority(
 
 @overload
 def decide(
-    connection: "Connection", operation: AuthorityOperation, owner: UUID, now: int,
-    *, live_proposals: set[UUID],
+    connection: "Connection",
+    operation: AuthorityOperation,
+    owner: UUID,
+    now: int,
+    *,
+    live_proposals: set[UUID],
 ) -> tuple[AuthorityRecord, bool]: ...
 
 
 @overload
 def decide(
-    connection: "Connection", operation: ServiceAuthorityOperation, owner: UUID, now: int,
-    *, live_proposals: set[UUID],
+    connection: "Connection",
+    operation: ServiceAuthorityOperation,
+    owner: UUID,
+    now: int,
+    *,
+    live_proposals: set[UUID],
 ) -> tuple[ServiceAuthorityRecord, bool]: ...
 
 
 @overload
 def decide(
-    connection: "Connection", operation: PtyAuthorityOperation, owner: UUID, now: int,
-    *, live_proposals: set[UUID],
+    connection: "Connection",
+    operation: PtyAuthorityOperation,
+    owner: UUID,
+    now: int,
+    *,
+    live_proposals: set[UUID],
 ) -> tuple[PtyAuthorityRecord, bool]: ...
 
 
 def decide(
-    connection: "Connection", operation: AuthorityCall,
-    owner: UUID, now: int, *, live_proposals: set[UUID],
+    connection: "Connection",
+    operation: AuthorityCall,
+    owner: UUID,
+    now: int,
+    *,
+    live_proposals: set[UUID],
 ) -> tuple[AuthorityRow, bool]:
     find = (
-        find_service_authority if isinstance(operation, ServiceAuthorityOperation)
-        else find_pty_authority if isinstance(operation, PtyAuthorityOperation) else find_authority
+        find_service_authority
+        if isinstance(operation, ServiceAuthorityOperation)
+        else find_pty_authority
+        if isinstance(operation, PtyAuthorityOperation)
+        else find_authority
     )
     if operation.owner_instance_id != owner or not _registered(
         connection, operation.project_id, operation.canonical_root
@@ -187,7 +202,10 @@ def decide(
             raise ReviewFault("execution_expired")
         if operation.operation in {"approve", "claim"} and (
             operation.current_manifest_digest != record.manifest_digest
-            or (isinstance(record.manifest, NativePtyManifest) and record.manifest.launch_context is None)
+            or (
+                isinstance(record.manifest, NativePtyManifest)
+                and record.manifest.launch_context is None
+            )
         ):
             raise ReviewFault("execution_target_mismatch")
         if operation.operation == "claim":
@@ -201,7 +219,9 @@ def decide(
                 raise ReviewFault("execution_outcome_unknown")
             if isinstance(record, ServiceAuthorityRecord):
                 from .postgres_service_lifecycle import (
-                    require_build_schema, require_pull_schema, validate_new_stop,
+                    require_build_schema,
+                    require_pull_schema,
+                    validate_new_stop,
                 )
 
                 if isinstance(record.manifest, ServiceBuild):
@@ -231,9 +251,7 @@ def decide(
     return record, True
 
 
-def _propose(
-    operation: AuthorityCall, owner: UUID, now: int
-) -> AuthorityRow:
+def _propose(operation: AuthorityCall, owner: UUID, now: int) -> AuthorityRow:
     if isinstance(operation, PtyAuthorityOperation):
         from .postgres_pty_authority import propose
 
@@ -251,18 +269,30 @@ def _propose(
             raise ReviewFault("execution_target_mismatch")
         action = guarded
         project, root, digest = (
-            guarded.profile.project_id, guarded.profile.canonical_root, guarded.fingerprint
+            guarded.profile.project_id,
+            guarded.profile.canonical_root,
+            guarded.fingerprint,
         )
         model = AuthorityRecord
     if (project, root, digest) != (
-        operation.project_id, operation.canonical_root, operation.current_manifest_digest,
+        operation.project_id,
+        operation.canonical_root,
+        operation.current_manifest_digest,
     ):
         raise ReviewFault("execution_target_mismatch")
     return model.model_validate(
         dict(
-            proposal_id=uuid4(), approval_id=uuid4(), job_id=uuid4(), project_id=project,
-            canonical_root=root, owner_instance_id=owner, manifest=action, manifest_digest=digest,
-            state=AuthorityState.PENDING, created_at_ms=now, expires_at_ms=now + TTL_MS,
+            proposal_id=uuid4(),
+            approval_id=uuid4(),
+            job_id=uuid4(),
+            project_id=project,
+            canonical_root=root,
+            owner_instance_id=owner,
+            manifest=action,
+            manifest_digest=digest,
+            state=AuthorityState.PENDING,
+            created_at_ms=now,
+            expires_at_ms=now + TTL_MS,
         )
     )
 

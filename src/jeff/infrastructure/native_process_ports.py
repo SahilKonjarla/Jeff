@@ -129,9 +129,14 @@ def _directory(files: tuple[bytes, ...]) -> Path:
 def _start(pid: int, uid: int, deadline: float) -> bytes:
     code, data = _query(("/bin/ps", "-p", str(pid), "-o", "uid=", "-o", "lstart="), deadline)
     row = data.strip().split(maxsplit=1)
-    if code != 0 or len(row) != 2 or row[0] != str(uid).encode() or not re.fullmatch(
-        rb"[A-Z][a-z]{2} [A-Z][a-z]{2} [ 0-9][0-9] [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}",
-        row[1],
+    if (
+        code != 0
+        or len(row) != 2
+        or row[0] != str(uid).encode()
+        or not re.fullmatch(
+            rb"[A-Z][a-z]{2} [A-Z][a-z]{2} [ 0-9][0-9] [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}",
+            row[1],
+        )
     ):
         raise _Unconfirmed
     return row[1]

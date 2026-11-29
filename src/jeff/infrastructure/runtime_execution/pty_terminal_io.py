@@ -16,7 +16,9 @@ from jeff.infrastructure.runtime_output import _sensitive
 
 from .pty_attach_io import InteractiveCapture, _pipe, _ready
 
-_LINE = re.compile(rb"(?:pty fixture ready|bye|rows=[0-9]{1,2} columns=[0-9]{2,3}|echo: [ -~]{0,128})\n")
+_LINE = re.compile(
+    rb"(?:pty fixture ready|bye|rows=[0-9]{1,2} columns=[0-9]{2,3}|echo: [ -~]{0,128})\n"
+)
 _MAX_LINE = 256
 _MAX_OUTPUT = 16384
 _IDLE_POLL_SECONDS = 0.025
@@ -26,7 +28,10 @@ class CapturedTerminalLane:
     """No ownership discovery, cancellation frames, or success inferred from guest status."""
 
     def __init__(
-        self, capture: InteractiveCapture, *, clock_ms: Callable[[], int],
+        self,
+        capture: InteractiveCapture,
+        *,
+        clock_ms: Callable[[], int],
         cancel_owned: Callable[[PtyRequest, int], TerminalEnd],
         confirm_exit: Callable[[int, int], TerminalEnd],
     ) -> None:
@@ -55,7 +60,9 @@ class CapturedTerminalLane:
     def _snapshot(self):
         return tuple(
             _pipe(stream, mode=mode)
-            for stream, mode in zip(self._streams, (os.O_WRONLY, os.O_RDONLY, os.O_RDONLY), strict=True)
+            for stream, mode in zip(
+                self._streams, (os.O_WRONLY, os.O_RDONLY, os.O_RDONLY), strict=True
+            )
         )
 
     def _remaining(self, deadline: int) -> float:
@@ -63,7 +70,10 @@ class CapturedTerminalLane:
         if get_ident() != self._worker or self._sealed or not self._last <= now < deadline:
             raise PtyFrameFault("PTY lane is unavailable.")
         self._last = now
-        if any(a is not b for a, b in zip(self._streams_now(), self._streams, strict=True)) or self._snapshot() != self._pipes:
+        if (
+            any(a is not b for a, b in zip(self._streams_now(), self._streams, strict=True))
+            or self._snapshot() != self._pipes
+        ):
             raise PtyFrameFault("PTY attachment changed.")
         return (deadline - now) / 1000
 
@@ -108,10 +118,13 @@ class CapturedTerminalLane:
             else:
                 status = json.loads(line)
                 if (
-                    self._status is not None or not isinstance(status, dict)
+                    self._status is not None
+                    or not isinstance(status, dict)
                     or set(status) != {"kind", "outcome", "exit_code"}
-                    or status["kind"] != "candidate_end" or status["outcome"] != "exited"
-                    or type(status["exit_code"]) is not int or not 0 <= status["exit_code"] <= 255
+                    or status["kind"] != "candidate_end"
+                    or status["outcome"] != "exited"
+                    or type(status["exit_code"]) is not int
+                    or not 0 <= status["exit_code"] <= 255
                 ):
                     raise PtyFrameFault("PTY terminal status unconfirmed.")
                 self._status = status["exit_code"]

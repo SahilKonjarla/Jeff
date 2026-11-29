@@ -122,7 +122,9 @@ class GuestPtyBridge:
         self, session: PtySession, pty: OwnedGuestPty, *, clock_ms: Callable[[], int]
     ) -> None:
         if session.stage != "active" or pty.binding != (
-            session.owner_instance_id, session.job_id, session.session_id
+            session.owner_instance_id,
+            session.job_id,
+            session.session_id,
         ):
             raise PtyFrameFault("Guest PTY does not match an active session.")
         self._session, self._pty, self._clock_ms = session, pty, clock_ms

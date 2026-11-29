@@ -7,7 +7,11 @@ import time
 
 import pytest
 
-from jeff.application.compose_service_build import BuiltServiceImage, FixtureBuildAdapter, ServiceBuild
+from jeff.application.compose_service_build import (
+    BuiltServiceImage,
+    FixtureBuildAdapter,
+    ServiceBuild,
+)
 from jeff.infrastructure.docker_cli.service_build import LocalOCIFixtureBuilder, VerifiedLocalBase
 
 from test_compose_lifecycle import _start
@@ -24,20 +28,37 @@ def test_only_verified_oci_context_reaches_driver(fault: str | None) -> None:
     def add(media: str, data: bytes) -> dict[str, object]:
         digest = _digest(data)
         files[f"blobs/sha256/{digest[7:]}"] = data
-        return {"mediaType": "application/vnd.oci.image." + media, "digest": digest, "size": len(data)}
+        return {
+            "mediaType": "application/vnd.oci.image." + media,
+            "digest": digest,
+            "size": len(data),
+        }
 
     diff = b"fixture layer"
     layer = add("layer.v1.tar+gzip", gzip.compress(diff if fault != "layer" else b"substituted"))
     if fault == "url":
         layer["urls"] = ["https://invalid.example/layer"]
-    config = add("config.v1+json", json.dumps({
-        "os": "linux", "architecture": "amd64" if fault == "platform" else "arm64",
-        "rootfs": {"type": "layers", "diff_ids": [_digest(diff)]},
-        "config": {"OnBuild": ["RUN false"]} if fault == "trigger" else {},
-    }).encode())
-    manifest = add("manifest.v1+json", json.dumps({
-        "schemaVersion": 2, "config": config, "layers": [layer],
-    }).encode())
+    config = add(
+        "config.v1+json",
+        json.dumps(
+            {
+                "os": "linux",
+                "architecture": "amd64" if fault == "platform" else "arm64",
+                "rootfs": {"type": "layers", "diff_ids": [_digest(diff)]},
+                "config": {"OnBuild": ["RUN false"]} if fault == "trigger" else {},
+            }
+        ).encode(),
+    )
+    manifest = add(
+        "manifest.v1+json",
+        json.dumps(
+            {
+                "schemaVersion": 2,
+                "config": config,
+                "layers": [layer],
+            }
+        ).encode(),
+    )
     files["index.json"] = json.dumps({"schemaVersion": 2, "manifests": [manifest]}).encode()
     if fault == "extra":
         files["unexpected"] = b"unreviewed"
@@ -54,8 +75,13 @@ def test_only_verified_oci_context_reaches_driver(fault: str | None) -> None:
             return files
 
         def build_with_oci_context(
-            self, action: ServiceBuild, context: bytes, *, name: str,
-            base: VerifiedLocalBase, deadline: float,
+            self,
+            action: ServiceBuild,
+            context: bytes,
+            *,
+            name: str,
+            base: VerifiedLocalBase,
+            deadline: float,
         ) -> BuiltServiceImage:
             calls.append("build")
             assert name == "jeff-local-base" and base.manifest_digest == manifest["digest"]
@@ -63,7 +89,12 @@ def test_only_verified_oci_context_reaches_driver(fault: str | None) -> None:
             assert action.no_cache and time.monotonic() < deadline
             return image
 
-    adapter = FixtureBuildAdapter(start, b"print('fixture')\n", worker_digest="c" * 64, local_builder=LocalOCIFixtureBuilder(Driver()))
+    adapter = FixtureBuildAdapter(
+        start,
+        b"print('fixture')\n",
+        worker_digest="c" * 64,
+        local_builder=LocalOCIFixtureBuilder(Driver()),
+    )
     reviewed = adapter.manifest(no_cache=True)
     result = adapter.build(reviewed, reviewed_digest=reviewed.digest, deadline=time.monotonic() + 5)
     assert result == (image if fault is None else "unknown")

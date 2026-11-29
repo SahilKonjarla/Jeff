@@ -47,22 +47,37 @@ class OfflineBuildKitTransport(Protocol):
     verified untagged image. No networked resolver, alternate driver or retry.
     """
 
-    def observe(self, settings: OfflineBuildKitSettings, *, deadline: float) -> BuildKitObservation: ...
+    def observe(
+        self, settings: OfflineBuildKitSettings, *, deadline: float
+    ) -> BuildKitObservation: ...
 
     def export_local_image(
-        self, settings: OfflineBuildKitSettings, image_id: ImageID, platform: str, *, deadline: float
+        self,
+        settings: OfflineBuildKitSettings,
+        image_id: ImageID,
+        platform: str,
+        *,
+        deadline: float,
     ) -> Mapping[str, bytes]: ...
 
     def run_local_build(
-        self, settings: OfflineBuildKitSettings, expected: BuildKitObservation,
-        argv: tuple[str, ...], context: bytes, base: VerifiedLocalBase, *, deadline: float,
+        self,
+        settings: OfflineBuildKitSettings,
+        expected: BuildKitObservation,
+        argv: tuple[str, ...],
+        context: bytes,
+        base: VerifiedLocalBase,
+        *,
+        deadline: float,
     ) -> BuiltServiceImage: ...
 
 
 class OfflineBuildKitDriver:
     """Select only the configured engine and existing network-disabled BuildKit worker."""
 
-    def __init__(self, settings: OfflineBuildKitSettings, transport: OfflineBuildKitTransport) -> None:
+    def __init__(
+        self, settings: OfflineBuildKitSettings, transport: OfflineBuildKitTransport
+    ) -> None:
         self._settings = OfflineBuildKitSettings.model_validate(settings.model_dump())
         self._transport = transport
 
@@ -70,7 +85,10 @@ class OfflineBuildKitDriver:
         settings = self._settings
         if time.monotonic() >= deadline:
             raise DockerBackendFault("docker_timeout")
-        if (action.target.endpoint, action.target.engine_id) != (settings.endpoint, settings.engine_id):
+        if (action.target.endpoint, action.target.engine_id) != (
+            settings.endpoint,
+            settings.engine_id,
+        ):
             raise DockerBackendFault("docker_target_mismatch")
         try:
             observed = BuildKitObservation.model_validate(
@@ -78,9 +96,11 @@ class OfflineBuildKitDriver:
             )
         except ValueError:
             raise DockerBackendFault("docker_unsafe_configuration") from None
-        if not observed.running or (
-            observed.engine_id, observed.worker, observed.image_id
-        ) != (settings.engine_id, settings.worker, settings.worker_image):
+        if not observed.running or (observed.engine_id, observed.worker, observed.image_id) != (
+            settings.engine_id,
+            settings.worker,
+            settings.worker_image,
+        ):
             raise DockerBackendFault("docker_target_mismatch")
         if time.monotonic() >= deadline:
             raise DockerBackendFault("docker_timeout")
@@ -93,8 +113,13 @@ class OfflineBuildKitDriver:
         )
 
     def build_with_oci_context(
-        self, action: ServiceBuild, context: bytes, *, name: str,
-        base: VerifiedLocalBase, deadline: float,
+        self,
+        action: ServiceBuild,
+        context: bytes,
+        *,
+        name: str,
+        base: VerifiedLocalBase,
+        deadline: float,
     ) -> BuiltServiceImage:
         if (
             name != BASE_CONTEXT
@@ -114,12 +139,25 @@ class OfflineBuildKitDriver:
 def _build_argv(platform: str, manifest: str, *, no_cache: bool) -> tuple[str, ...]:
     # Paths are fixed inside the driver-owned, disposable worker staging area.
     return (
-        "/usr/bin/buildctl", "--addr", "unix:///run/buildkit/buildkitd.sock", "build",
-        "--frontend", "dockerfile.v0",
-        "--local", "context=/jeff-build/context", "--local", "dockerfile=/jeff-build/context",
-        "--oci-layout", f"{BASE_CONTEXT}=/jeff-build/base",
-        "--opt", f"context:{BASE_CONTEXT}=oci-layout://{BASE_CONTEXT}@{manifest}",
-        "--opt", f"platform={platform}", "--opt", "force-network-mode=none",
-        "--output", "type=oci,dest=/jeff-build/result.tar",
+        "/usr/bin/buildctl",
+        "--addr",
+        "unix:///run/buildkit/buildkitd.sock",
+        "build",
+        "--frontend",
+        "dockerfile.v0",
+        "--local",
+        "context=/jeff-build/context",
+        "--local",
+        "dockerfile=/jeff-build/context",
+        "--oci-layout",
+        f"{BASE_CONTEXT}=/jeff-build/base",
+        "--opt",
+        f"context:{BASE_CONTEXT}=oci-layout://{BASE_CONTEXT}@{manifest}",
+        "--opt",
+        f"platform={platform}",
+        "--opt",
+        "force-network-mode=none",
+        "--output",
+        "type=oci,dest=/jeff-build/result.tar",
         *(("--no-cache",) if no_cache else ()),
     )

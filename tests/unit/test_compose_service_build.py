@@ -8,7 +8,11 @@ import time
 import pytest
 from pydantic import ValidationError
 
-from jeff.application.compose_service_build import BuiltServiceImage, FixtureBuildAdapter, ServiceBuild
+from jeff.application.compose_service_build import (
+    BuiltServiceImage,
+    FixtureBuildAdapter,
+    ServiceBuild,
+)
 from jeff.application.execution import DockerBackendFault
 
 from test_compose_lifecycle import _start
@@ -35,7 +39,8 @@ def test_exact_build_context_and_outcome(fault: str | None) -> None:
                 fixture = archive.extractfile("service.py")
                 assert recipe is not None and fixture is not None
                 assert recipe.read().splitlines()[:2] == [
-                    b"FROM jeff-local-base", b"COPY service.py /app/service.py",
+                    b"FROM jeff-local-base",
+                    b"COPY service.py /app/service.py",
                 ]
                 assert fixture.read() == _SOURCE
             if fault == "base_unavailable":
@@ -50,7 +55,12 @@ def test_exact_build_context_and_outcome(fault: str | None) -> None:
     equivalent = FixtureBuildAdapter(start, _SOURCE, worker_digest="c" * 64).manifest(no_cache=True)
     assert proposal.digest == equivalent.digest
     assert proposal.digest != adapter.manifest().digest
-    assert proposal.digest != FixtureBuildAdapter(start, b"different", worker_digest="c" * 64).manifest(no_cache=True).digest
+    assert (
+        proposal.digest
+        != FixtureBuildAdapter(start, b"different", worker_digest="c" * 64)
+        .manifest(no_cache=True)
+        .digest
+    )
     result = adapter.build(proposal, reviewed_digest=proposal.digest, deadline=time.monotonic() + 5)
     assert len(calls) == 1
     if fault is None:
@@ -72,7 +82,9 @@ def test_build_refuses_invalid_review_or_missing_local_builder() -> None:
     ):
         with pytest.raises(DockerBackendFault, match="docker_target_mismatch"):
             adapter.build(
-                proposal.model_copy(update=changed), reviewed_digest=proposal.digest, deadline=deadline
+                proposal.model_copy(update=changed),
+                reviewed_digest=proposal.digest,
+                deadline=deadline,
             )
     with pytest.raises(DockerBackendFault, match="docker_unsupported"):
         adapter.build(proposal, reviewed_digest=proposal.digest, deadline=deadline)

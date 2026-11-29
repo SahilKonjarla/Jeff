@@ -20,8 +20,12 @@ def _mapping(value: object) -> dict[str, object]:
 
 
 def inspect_exact_owned(
-    container_id: str, created_at: str | None, labels: Mapping[str, str], *,
-    check_engine: Callable[[], None], inspect: Callable[[], dict[str, object]],
+    container_id: str,
+    created_at: str | None,
+    labels: Mapping[str, str],
+    *,
+    check_engine: Callable[[], None],
+    inspect: Callable[[], dict[str, object]],
 ) -> dict[str, object]:
     """Verify observations for a caller that already holds original ownership.
 

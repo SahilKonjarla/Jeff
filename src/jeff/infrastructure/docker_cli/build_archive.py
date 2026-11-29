@@ -13,8 +13,13 @@ ARCHIVE_LIMIT = 258 * 1024 * 1024
 
 
 def exchange_archive(
-    argv: Sequence[str], *, cwd: Path, environment: dict[str, str], deadline: float,
-    payload: bytes = b"", limit: int = ARCHIVE_LIMIT,
+    argv: Sequence[str],
+    *,
+    cwd: Path,
+    environment: dict[str, str],
+    deadline: float,
+    payload: bytes = b"",
+    limit: int = ARCHIVE_LIMIT,
 ) -> bytes:
     if len(payload) > ARCHIVE_LIMIT or not 0 <= limit <= ARCHIVE_LIMIT:
         raise DockerBackendFault("docker_output_limit")
@@ -27,9 +32,13 @@ def exchange_archive(
     try:
         with selectors.DefaultSelector() as selector:
             child = subprocess.Popen(
-                argv, cwd=cwd, env=environment, close_fds=True,
+                argv,
+                cwd=cwd,
+                env=environment,
+                close_fds=True,
                 stdin=subprocess.PIPE if payload else subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
             )
             ran = True
             try:

@@ -116,48 +116,77 @@ class PostgresExecutionActor(PostgresProjectActor):
     ) -> PtyAuthorityResult:
         """Internal only: no CLI or execution engine invokes this port."""
         return self._review(
-            lambda end: postgres_pty_authority.pty_authority(self._adapter, operation, deadline=end),
+            lambda end: postgres_pty_authority.pty_authority(
+                self._adapter, operation, deadline=end
+            ),
             deadline,
             write=operation.operation != "show",
         )
 
-    def submit_pty_review(self, operation: PtyAuthorityOperation, *, deadline: float) -> Future[PtyAuthorityResult]:
+    def submit_pty_review(
+        self, operation: PtyAuthorityOperation, *, deadline: float
+    ) -> Future[PtyAuthorityResult]:
         if operation.operation == "claim" or operation.owner_instance_id != self.instance_id:
             raise ReviewFault("execution_target_mismatch")
         return self._submit(
-            lambda end: postgres_pty_authority.pty_authority(self._adapter, operation, deadline=end),
-            deadline, write=operation.operation != "show",
+            lambda end: postgres_pty_authority.pty_authority(
+                self._adapter, operation, deadline=end
+            ),
+            deadline,
+            write=operation.operation != "show",
         )
 
     def record_launch_intent(self, claim: PtyAuthorityResult, *, deadline: float) -> None:
         self._review(
-            lambda end: postgres_pty_authority.record_launch_intent(self._adapter, claim, deadline=end),
+            lambda end: postgres_pty_authority.record_launch_intent(
+                self._adapter, claim, deadline=end
+            ),
             deadline,
             write=True,
         )
 
     def record_pty_control(
-        self, claim: PtyAuthorityResult, birth: PtyContainerBirth,
-        phase: Literal["created", "intent", "cancelled", "remove_intent", "exited"], *,
-        deadline: float, exit_code: int | None = None,
+        self,
+        claim: PtyAuthorityResult,
+        birth: PtyContainerBirth,
+        phase: Literal["created", "intent", "cancelled", "remove_intent", "exited"],
+        *,
+        deadline: float,
+        exit_code: int | None = None,
     ) -> None:
         self._review(
             lambda end: postgres_pty_authority.record_control(
-                self._adapter, claim, birth, phase, deadline=end, exit_code=exit_code,
+                self._adapter,
+                claim,
+                birth,
+                phase,
+                deadline=end,
+                exit_code=exit_code,
             ),
             deadline,
             write=True,
         )
 
     def record_native_pty_control(
-        self, claim: PtyAuthorityResult, pid: int,
-        phase: Literal["started", "intent", "cancelled", "exited"], *,
-        deadline: float, exit_code: int | None = None,
+        self,
+        claim: PtyAuthorityResult,
+        pid: int,
+        phase: Literal["started", "intent", "cancelled", "exited"],
+        *,
+        deadline: float,
+        exit_code: int | None = None,
     ) -> None:
         self._review(
             lambda end: postgres_pty_authority.record_native_control(
-                self._adapter, claim, pid, phase, deadline=end, exit_code=exit_code,
-            ), deadline, write=True,
+                self._adapter,
+                claim,
+                pid,
+                phase,
+                deadline=end,
+                exit_code=exit_code,
+            ),
+            deadline,
+            write=True,
         )
 
     def service_authority(
@@ -170,7 +199,12 @@ class PostgresExecutionActor(PostgresProjectActor):
         )
 
     def service_stop_manifest(
-        self, project: Project, job_id: UUID, *, deadline: float, restart: bool = False,
+        self,
+        project: Project,
+        job_id: UUID,
+        *,
+        deadline: float,
+        restart: bool = False,
         remove: bool = False,
     ) -> ExistingServiceAction:
         return self._review(
@@ -180,7 +214,9 @@ class PostgresExecutionActor(PostgresProjectActor):
             deadline,
         )
 
-    def record_service(self, attempt: ServiceAttempt, event: ServiceEvent, *, deadline: float) -> None:
+    def record_service(
+        self, attempt: ServiceAttempt, event: ServiceEvent, *, deadline: float
+    ) -> None:
         self._review(
             lambda end: self._adapter.record_service(attempt, event, deadline=end),
             deadline,

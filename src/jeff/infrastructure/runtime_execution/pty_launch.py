@@ -64,7 +64,11 @@ class PtyLaunchJournal(Protocol):
 
 class InteractiveLaunchBackend(Protocol):
     def verify(
-        self, manifest: PtyManifest, job: GuardedExecutionManifest, *, deadline: float,
+        self,
+        manifest: PtyManifest,
+        job: GuardedExecutionManifest,
+        *,
+        deadline: float,
     ) -> str:
         """Verify the exact job policy and interactive guard; never dispatch JFG2 here."""
         ...
@@ -74,28 +78,44 @@ class InteractiveLaunchBackend(Protocol):
         ...
 
     def open_non_tty(
-        self, capture: InteractiveCapture, claim: PtyAuthorityResult,
-        job: GuardedExecutionManifest, *, deadline: float,
+        self,
+        capture: InteractiveCapture,
+        claim: PtyAuthorityResult,
+        job: GuardedExecutionManifest,
+        *,
+        deadline: float,
     ) -> None:
         """Use this slot before dispatch so uncertain results retain the original handles."""
         ...
 
     def verify_attachment(
-        self, capture: InteractiveCapture, record: PtyAuthorityRecord,
-        job: GuardedExecutionManifest, *, deadline: float,
+        self,
+        capture: InteractiveCapture,
+        record: PtyAuthorityRecord,
+        job: GuardedExecutionManifest,
+        *,
+        deadline: float,
     ) -> None:
         """Check the original non-TTY attachment and pinned interactive guard or refuse."""
         ...
 
-
     def finish_owned(
-        self, capture: InteractiveCapture, record: PtyAuthorityRecord,
-        job: GuardedExecutionManifest, code: int, *, deadline: float,
+        self,
+        capture: InteractiveCapture,
+        record: PtyAuthorityRecord,
+        job: GuardedExecutionManifest,
+        code: int,
+        *,
+        deadline: float,
     ) -> TerminalEnd: ...
 
     def stop_owned(
-        self, capture: InteractiveCapture, record: PtyAuthorityRecord,
-        job: GuardedExecutionManifest, *, deadline: float,
+        self,
+        capture: InteractiveCapture,
+        record: PtyAuthorityRecord,
+        job: GuardedExecutionManifest,
+        *,
+        deadline: float,
     ) -> bool:
         """Persist stop intent and verify exact owned cleanup; True requires durable confirmation."""
         ...
@@ -105,8 +125,12 @@ class PtyLaunchController:
     """Run once per worker-owned attempt; retain uncertain capture without mutating it."""
 
     def __init__(
-        self, journal: PtyLaunchJournal, backend: InteractiveLaunchBackend, owner: UUID,
-        *, clock_ms: Callable[[], int],
+        self,
+        journal: PtyLaunchJournal,
+        backend: InteractiveLaunchBackend,
+        owner: UUID,
+        *,
+        clock_ms: Callable[[], int],
     ) -> None:
         self._journal, self._backend, self._owner = journal, backend, owner
         self._clock_ms = clock_ms
@@ -119,6 +143,7 @@ class PtyLaunchController:
 
     def start(self, call: PtyLaunchCall, *, deadline_ms: int) -> PtyLaunchResult:
         """Claim once and send bootstrap; the worker must still observe readiness."""
+
         def reply(
             outcome: Literal["refused", "unknown", "bootstrap_sent"], job_id: UUID | None = None
         ) -> PtyLaunchResult:
@@ -133,7 +158,8 @@ class PtyLaunchController:
             nonlocal last
             now = self._clock_ms()
             if (
-                type(now) is not int or type(deadline_ms) is not int
+                type(now) is not int
+                or type(deadline_ms) is not int
                 or not max(0, last) <= now < deadline_ms <= 2**63 - 1
             ):
                 raise ValueError("Interactive launch deadline unavailable.")
@@ -141,8 +167,11 @@ class PtyLaunchController:
 
         def operation(kind: Literal["show", "claim"]) -> PtyAuthorityOperation:
             return PtyAuthorityOperation(
-                operation=kind, request_id=call.request_id, project_id=call.project_id,
-                canonical_root=call.canonical_root, owner_instance_id=self._owner,
+                operation=kind,
+                request_id=call.request_id,
+                project_id=call.project_id,
+                canonical_root=call.canonical_root,
+                owner_instance_id=self._owner,
                 approval_id=call.approval_id,
                 current_manifest_digest=call.reviewed_digest if kind == "claim" else None,
             )
@@ -156,14 +185,19 @@ class PtyLaunchController:
                 return reply("refused")
             grant = reviewed.manifest.grant
             if (
-                reviewed.state != AuthorityState.APPROVED or reviewed.owner_instance_id != self._owner
+                reviewed.state != AuthorityState.APPROVED
+                or reviewed.owner_instance_id != self._owner
                 or reviewed.approval_id != call.approval_id
-                or (reviewed.project_id, reviewed.canonical_root) != (call.project_id, call.canonical_root)
+                or (reviewed.project_id, reviewed.canonical_root)
+                != (call.project_id, call.canonical_root)
                 or reviewed.manifest_digest != call.reviewed_digest
-                or (job.profile.project_id, job.profile.canonical_root) != (call.project_id, call.canonical_root)
-                or job.fingerprint != grant.job_manifest_digest or job.argv != grant.argv
+                or (job.profile.project_id, job.profile.canonical_root)
+                != (call.project_id, call.canonical_root)
+                or job.fingerprint != grant.job_manifest_digest
+                or job.argv != grant.argv
                 or grant.lifetime_ms > job.profile.timeout_seconds * 1000
-                or self._backend.verify(reviewed.manifest, job, deadline=deadline) != call.reviewed_digest
+                or self._backend.verify(reviewed.manifest, job, deadline=deadline)
+                != call.reviewed_digest
             ):
                 return reply("refused")
             budget()
@@ -195,7 +229,9 @@ class PtyLaunchController:
                 budget()
 
             require_verified(capture, deadline_ms)
-            io = CapturedPtyBootstrapIO(capture, clock_ms=self._clock_ms, require_verified=require_verified)
+            io = CapturedPtyBootstrapIO(
+                capture, clock_ms=self._clock_ms, require_verified=require_verified
+            )
             ControllerPtyBootstrap(io, self._clock_ms).send(issuer, deadline_ms=deadline_ms)
         except Exception:
             # Preserve the original slot (including partially opened streams).
@@ -207,7 +243,12 @@ class PtyLaunchController:
     def open_worker_session(self, *, deadline_ms: int) -> PtyWorkerSession:
         """Use only the original capture after bootstrap; readiness must still be observed."""
         capture = self._capture
-        if get_ident() != self._worker or self._terminal_spent or self._live is None or capture is None:
+        if (
+            get_ident() != self._worker
+            or self._terminal_spent
+            or self._live is None
+            or capture is None
+        ):
             raise ValueError("Original PTY capture unavailable.")
         self._terminal_spent = True
         record, job = self._live
@@ -215,18 +256,29 @@ class PtyLaunchController:
             raise ValueError("Original Docker PTY review unavailable.")
         self._backend.verify_attachment(capture, record, job, deadline=deadline_ms / 1000)
         session = PtySession(
-            session_id=record.manifest.session_id, owner_instance_id=record.owner_instance_id,
-            job_id=record.job_id, grant=record.manifest.grant,
+            session_id=record.manifest.session_id,
+            owner_instance_id=record.owner_instance_id,
+            job_id=record.job_id,
+            grant=record.manifest.grant,
         )
-        admitted = session.admit(session.grant.digest, owner=self._owner, job=record.job_id, now_ms=self._clock_ms())
+        admitted = session.admit(
+            session.grant.digest, owner=self._owner, job=record.job_id, now_ms=self._clock_ms()
+        )
         lane = CapturedTerminalLane(
-            capture, clock_ms=self._clock_ms,
+            capture,
+            clock_ms=self._clock_ms,
             confirm_exit=lambda code, end: self._backend.finish_owned(
-                capture, record, job, code, deadline=end / 1000,
+                capture,
+                record,
+                job,
+                code,
+                deadline=end / 1000,
             ),
             cancel_owned=lambda request, end: self.cancel(request, deadline_ms=end),
         )
-        return PtyWorkerSession.open(admitted, lane, clock_ms=self._clock_ms, deadline_ms=deadline_ms)
+        return PtyWorkerSession.open(
+            admitted, lane, clock_ms=self._clock_ms, deadline_ms=deadline_ms
+        )
 
     def cancel(self, request: PtyRequest, *, deadline_ms: int) -> TerminalEnd:
         """Worker-only dispatch after the live session has accepted this typed request.
@@ -235,8 +287,10 @@ class PtyLaunchController:
         """
         unknown = TerminalEnd("unknown")
         if (
-            get_ident() != self._worker or self._stop_spent
-            or self._live is None or self._capture is None
+            get_ident() != self._worker
+            or self._stop_spent
+            or self._live is None
+            or self._capture is None
             or not isinstance(request.action, PtyCancel)
         ):
             return unknown
@@ -246,7 +300,11 @@ class PtyLaunchController:
         self._stop_spent = True
         try:
             now = self._clock_ms()
-            if type(now) is not int or type(deadline_ms) is not int or not 0 <= now < deadline_ms <= 2**63 - 1:
+            if (
+                type(now) is not int
+                or type(deadline_ms) is not int
+                or not 0 <= now < deadline_ms <= 2**63 - 1
+            ):
                 return unknown
             deadline = deadline_ms / 1000
             self._backend.verify_attachment(self._capture, record, job, deadline=deadline)
@@ -272,7 +330,9 @@ class LaunchedPtyLifetime:
             return False
         end = int(deadline * 1000)
         request = PtyRequest(
-            session_id=facts.session_id, sequence=facts.sequence + 1, action=PtyCancel(),
+            session_id=facts.session_id,
+            sequence=facts.sequence + 1,
+            action=PtyCancel(),
         )
         if self.attachment.submit(request, deadline_ms=end) != "accepted":
             return False

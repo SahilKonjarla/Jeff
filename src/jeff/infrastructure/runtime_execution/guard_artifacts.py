@@ -34,20 +34,38 @@ _ARTIFACTS = {
 
 # Exact ARM64 feasibility proof bytes packaged as opaque guest resources.
 _PTY_ARTIFACTS = (
-    ("pty_guest_candidate.py", "2afef8e70ef08610849454972d25df6e32f5d0e9995f9953081978ab732139c5", 14886, False),
-    ("pty_fixture.py", "3af185f123330ae410fa476cfcb9a642e4d63b1dd636a5e81feb0555e6658acc", 1412, False),
+    (
+        "pty_guest_candidate.py",
+        "2afef8e70ef08610849454972d25df6e32f5d0e9995f9953081978ab732139c5",
+        14886,
+        False,
+    ),
+    (
+        "pty_fixture.py",
+        "3af185f123330ae410fa476cfcb9a642e4d63b1dd636a5e81feb0555e6658acc",
+        1412,
+        False,
+    ),
     ("pty_child", "2b5af6f2e2c21862ea64a3880983e51236f4ce105729b174991220a95179ee06", 3688, True),
 )
 
 
 def pty_artifact_digest() -> str:
-    return fingerprint({
-        "kind": "interactive_pty_guest_bundle_v1", "platform": "linux/arm64",
-        "files": [
-            {"target": f"/opt/jeff/{name}", "sha256": digest, "size": size, "executable": executable}
-            for name, digest, size, executable in _PTY_ARTIFACTS
-        ],
-    })
+    return fingerprint(
+        {
+            "kind": "interactive_pty_guest_bundle_v1",
+            "platform": "linux/arm64",
+            "files": [
+                {
+                    "target": f"/opt/jeff/{name}",
+                    "sha256": digest,
+                    "size": size,
+                    "executable": executable,
+                }
+                for name, digest, size, executable in _PTY_ARTIFACTS
+            ],
+        }
+    )
 
 
 def pty_artifact_paths(platform: str, digest: str, *, deadline: float) -> tuple[Path, ...]:
@@ -55,7 +73,9 @@ def pty_artifact_paths(platform: str, digest: str, *, deadline: float) -> tuple[
     if platform != "linux/arm64" or digest != pty_artifact_digest():
         raise DockerBackendFault("docker_target_mismatch")
     return tuple(
-        _verified_resource(_RESOURCE / (name + ".guest"), sha, size, executable=executable, deadline=deadline)
+        _verified_resource(
+            _RESOURCE / (name + ".guest"), sha, size, executable=executable, deadline=deadline
+        )
         for name, sha, size, executable in _PTY_ARTIFACTS
     )
 
@@ -72,12 +92,21 @@ def artifact_path(artifact: GuardExecutionArtifact, *, deadline: float) -> Path:
     ]:
         raise DockerBackendFault("docker_unsafe_configuration")
     return _verified_resource(
-        resource_path(artifact), artifact.sha256, artifact.size, executable=True, deadline=deadline,
+        resource_path(artifact),
+        artifact.sha256,
+        artifact.size,
+        executable=True,
+        deadline=deadline,
     )
 
 
 def _verified_resource(
-    path: Path, sha256: str, size: int, *, executable: bool, deadline: float,
+    path: Path,
+    sha256: str,
+    size: int,
+    *,
+    executable: bool,
+    deadline: float,
 ) -> Path:
     if time.monotonic() >= deadline:
         raise DockerBackendFault("docker_timeout")

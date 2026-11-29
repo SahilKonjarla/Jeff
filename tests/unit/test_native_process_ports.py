@@ -89,8 +89,11 @@ def test_process_list_excludes_outside_and_counts_missing_or_changed_evidence(
         assert not any(arg.startswith("-i") for arg in argv)
         if "-u" in argv:
             return 0, (
-                cwd(41, "/project") + cwd(42, "/project-unrelated") + cwd(43, "/project")
-                + b"p44\0\nfcwd\0\n" + cwd(45, "/project")
+                cwd(41, "/project")
+                + cwd(42, "/project-unrelated")
+                + cwd(43, "/project")
+                + b"p44\0\nfcwd\0\n"
+                + cwd(45, "/project")
             )
         pid = int(argv[argv.index("-p") + 1])
         assert pid in (41, 43, 45)

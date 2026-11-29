@@ -52,7 +52,9 @@ def test_ready_then_typed_input_and_owned_stop():
 @pytest.mark.parametrize("first", [None, TerminalOutput("unexpected\n"), TerminalEnd("unknown")])
 def test_open_refuses_unconfirmed_ready(first):
     with pytest.raises(ValueError, match="readiness not confirmed"):
-        PtyWorkerSession.open(_admit(_pending()), Lane(first), clock_ms=lambda: 101, deadline_ms=200)
+        PtyWorkerSession.open(
+            _admit(_pending()), Lane(first), clock_ms=lambda: 101, deadline_ms=200
+        )
 
 
 def test_short_write_seals_session_without_replay():

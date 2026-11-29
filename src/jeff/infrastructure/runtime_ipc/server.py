@@ -55,8 +55,12 @@ class ControlServer:
         self._on_stop = on_stop
         self._clock = monotonic
         self.dispatcher: RuntimeDispatcher | None = None
-        self.pty_start: Callable[[PtyLaunchCall | NativePtyLaunchCall, float], PtyReservation] | None = None
-        self.pty_review: Callable[[PtyAuthorityOperation, float], Future[PtyAuthorityResult]] | None = None
+        self.pty_start: (
+            Callable[[PtyLaunchCall | NativePtyLaunchCall, float], PtyReservation] | None
+        ) = None
+        self.pty_review: (
+            Callable[[PtyAuthorityOperation, float], Future[PtyAuthorityResult]] | None
+        ) = None
         self.events: RuntimeEvents | None = None
         self._stop_deadline: float | None = None
         self._project_connections = 0

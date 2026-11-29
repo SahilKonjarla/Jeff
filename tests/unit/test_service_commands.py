@@ -10,10 +10,17 @@ import pytest
 from typer.testing import CliRunner
 
 from jeff.application.compose_lifecycle import (
-    ServiceAction, ServiceAttempt, ServiceImagePull, ServiceResources,
+    ServiceAction,
+    ServiceAttempt,
+    ServiceImagePull,
+    ServiceResources,
 )
 from jeff.application.compose_service_commands import ServiceCommands
-from jeff.application.compose_service_worker import HealthRelayEndpoint, RemovalOutcome, ServiceWorker
+from jeff.application.compose_service_worker import (
+    HealthRelayEndpoint,
+    RemovalOutcome,
+    ServiceWorker,
+)
 from jeff.application.dispatch import DispatchReply, ProjectCall, ProjectClient
 from jeff.application.runtime import RuntimeIdentityData
 from jeff.application.storage import GuardedRuntimeSettings, HistorySettings, StorageReadiness
@@ -27,18 +34,31 @@ from test_compose_lifecycle import _resources, _start
 from test_postgres_service_lifecycle import _Database
 
 
-@pytest.mark.parametrize("uncertain_restart, removal", [
-    (True, "unknown"), (False, "removed"), (False, "container_removed"), (False, "unknown"),
-])
+@pytest.mark.parametrize(
+    "uncertain_restart, removal",
+    [
+        (True, "unknown"),
+        (False, "removed"),
+        (False, "container_removed"),
+        (False, "unknown"),
+    ],
+)
 def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, uncertain_restart: bool, removal: RemovalOutcome,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    uncertain_restart: bool,
+    removal: RemovalOutcome,
 ) -> None:
     project = Project(uuid4(), tmp_path.resolve())
     monkeypatch.chdir(project.root)
     start = _start()
-    start = start.model_copy(update={"target": start.target.model_copy(
-        update={"project_id": project.project_id, "root": project.root},
-    )})
+    start = start.model_copy(
+        update={
+            "target": start.target.model_copy(
+                update={"project_id": project.project_id, "root": project.root},
+            )
+        }
+    )
     resources = _resources()
     db = _Database()
     owner = uuid4()
@@ -122,8 +142,13 @@ def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
     backend = Backend()
     registry_digest = "sha256:" + "c" * 64
     commands = ServiceCommands(
-        journal, backend, ServiceWorker(journal, backend, owner, relays=Relays()), start, owner,
-        pull_registry_digest=registry_digest, readiness=readiness,
+        journal,
+        backend,
+        ServiceWorker(journal, backend, owner, relays=Relays()),
+        start,
+        owner,
+        pull_registry_digest=registry_digest,
+        readiness=readiness,
     )
 
     class Client:
@@ -131,8 +156,11 @@ def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
             assert call.operation == "service.lifecycle" and call.directory == project.root
             assert call.service_command is not None
             return DispatchReply(
-                request_id=call.request_id, identity=state,
-                result=commands.execute(project, call.request_id, call.service_command, time.monotonic() + 5),
+                request_id=call.request_id,
+                identity=state,
+                result=commands.execute(
+                    project, call.request_id, call.service_command, time.monotonic() + 5
+                ),
             )
 
     app = create_app(lambda: cast(ProjectClient, Client()), forbidden)
@@ -184,7 +212,10 @@ def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
         assert effects == ["create", "start"]
         restart_fails = uncertain_restart
         response = cli(
-            "apply", restart["approval_id"], "--digest", restart["digest"],
+            "apply",
+            restart["approval_id"],
+            "--digest",
+            restart["digest"],
             code=1 if uncertain_restart else 0,
         )["data"]
         assert response["outcome"] == ("unknown" if uncertain_restart else "running")
@@ -204,7 +235,10 @@ def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
         assert effects == ["create", "start", "restart", "stop"]
         cli("propose-restart", reviewed["job_id"], code=1)
         db.removal_schema_ready = False
-        assert cli("propose-remove", reviewed["job_id"], code=1)["error"]["code"] == "service_unavailable"
+        assert (
+            cli("propose-remove", reviewed["job_id"], code=1)["error"]["code"]
+            == "service_unavailable"
+        )
         db.removal_schema_ready = True
         remove = cli("down", reviewed["job_id"], "--remove", workflow=True)["data"]
         assert remove["manifest"]["stop_job_id"] == stop["job_id"]
@@ -212,8 +246,12 @@ def test_review_is_separate_from_apply_and_stop_comes_from_the_journal(
         cli("approve", remove["approval_id"], "--digest", remove["digest"])
         assert effects == ["create", "start", "restart", "stop"]
         result = cli(
-            "apply", remove["approval_id"], "--digest", remove["digest"],
-            code=0 if removal == "removed" else 1, workflow=True,
+            "apply",
+            remove["approval_id"],
+            "--digest",
+            remove["digest"],
+            code=0 if removal == "removed" else 1,
+            workflow=True,
         )["data"]
         assert result["outcome"] == removal and result["terminal_recorded"]
         cli("apply", remove["approval_id"], "--digest", remove["digest"], code=1)

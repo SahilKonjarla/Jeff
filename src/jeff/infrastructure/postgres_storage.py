@@ -242,7 +242,9 @@ class PostgresStorage:
     ) -> ServiceAuthorityResult:
         return services.authority(self, operation, deadline=deadline)
 
-    def record_service(self, attempt: ServiceAttempt, event: ServiceEvent, *, deadline: float) -> None:
+    def record_service(
+        self, attempt: ServiceAttempt, event: ServiceEvent, *, deadline: float
+    ) -> None:
         services.record(self, attempt, event, deadline=deadline)
 
     def record(self, event: DockerLaunchEvent, *, deadline: float) -> None:

@@ -63,7 +63,9 @@ class PtyReservation:
         result: Future[PtySessionReply] = Future()
         with self._lock:
             if (
-                self._sealed or self._inflight or time.monotonic() >= deadline
+                self._sealed
+                or self._inflight
+                or time.monotonic() >= deadline
                 or self._scope != (call.expected_instance_id, call.job_id, call.session_id)
             ):
                 return PtySessionReply(outcome="refused")
@@ -112,7 +114,9 @@ class PtyReservation:
                         self._inflight = False
                     continue
                 try:
-                    reply = exchange_on_worker(attachment, message.call, deadline=min(message.deadline, end))
+                    reply = exchange_on_worker(
+                        attachment, message.call, deadline=min(message.deadline, end)
+                    )
                 except Exception:
                     reply = PtySessionReply(outcome="unknown")
                 # A lost reply can follow an applied action. Seal instead of accepting replay.

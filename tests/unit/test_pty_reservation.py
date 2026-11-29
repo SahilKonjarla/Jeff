@@ -26,8 +26,12 @@ def test_reserved_dispatcher_worker_keeps_session_and_counts_shutdown(confirmed)
     def open_session(deadline):
         nonlocal owner_thread
         owner_thread = threading.get_ident()
-        session = pending.admit(pending.grant.digest, owner=pending.owner_instance_id,
-                                job=pending.job_id, now_ms=time.monotonic_ns() // 1_000_000)
+        session = pending.admit(
+            pending.grant.digest,
+            owner=pending.owner_instance_id,
+            job=pending.job_id,
+            now_ms=time.monotonic_ns() // 1_000_000,
+        )
 
         def receive(*, deadline_ms):
             assert threading.get_ident() == owner_thread
@@ -38,7 +42,9 @@ def test_reserved_dispatcher_worker_keeps_session_and_counts_shutdown(confirmed)
             closed.set()
             return confirmed
 
-        return SimpleNamespace(attachment=SimpleNamespace(session=session, receive=receive), close=close)
+        return SimpleNamespace(
+            attachment=SimpleNamespace(session=session, receive=receive), close=close
+        )
 
     dispatcher.start()
     try:
@@ -49,8 +55,13 @@ def test_reserved_dispatcher_worker_keeps_session_and_counts_shutdown(confirmed)
         with pytest.raises(ControlFault) as refused:
             dispatcher.reserve_pty(open_session, deadline=time.monotonic() + 2)
         assert refused.value.code == "runtime_busy"
-        call = PtySessionRequest(operation="receive", expected_instance_id=instance, job_id=job,
-                                 session_id=session, remaining_ms=300)
+        call = PtySessionRequest(
+            operation="receive",
+            expected_instance_id=instance,
+            job_id=job,
+            session_id=session,
+            remaining_ms=300,
+        )
         result = asyncio.run(reservation.exchange(call, deadline=time.monotonic() + 0.3))
         assert result.outcome == "output"
         dispatcher.begin_drain(time.monotonic() + 1)

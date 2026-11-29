@@ -92,7 +92,11 @@ def compose_service_lifecycle(
     relays = LoopbackServiceRelays(owner, probe)
     worker = ServiceWorker(journal, backend, owner, relays=relays, builder=builder)
     commands = ServiceCommands(
-        journal, backend, worker, settings.start, owner,
+        journal,
+        backend,
+        worker,
+        settings.start,
+        owner,
         pull_registry_digest=settings.pull_registry_digest,
         readiness=relays.check_readiness,
     )

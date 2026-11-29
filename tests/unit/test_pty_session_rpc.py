@@ -14,7 +14,11 @@ from jeff.application.execution.pty_terminal import TerminalEnd, TerminalOutput
 from jeff.infrastructure.runtime_execution.pty_worker_session import PtyWorkerSession
 from jeff.infrastructure.runtime_ipc import decode_message
 from jeff.infrastructure.runtime_ipc.pty_session import (
-    PtyReviewRequest, PtySessionReply, PtySessionRequest, RpcTerminalAttachment, exchange_on_worker,
+    PtyReviewRequest,
+    PtySessionReply,
+    PtySessionRequest,
+    RpcTerminalAttachment,
+    exchange_on_worker,
 )
 
 from test_pty_session import _pending
@@ -25,8 +29,12 @@ from jeff.infrastructure.runtime_ipc.requests import RpcRequest
 def test_wire_roundtrip_keeps_pty_action_typed(action):
     session = uuid4()
     request = PtySessionRequest(
-        operation="submit", expected_instance_id=uuid4(), job_id=uuid4(), session_id=session,
-        remaining_ms=1000, request=PtyRequest(session_id=session, sequence=1, action=action),
+        operation="submit",
+        expected_instance_id=uuid4(),
+        job_id=uuid4(),
+        session_id=session,
+        remaining_ms=1000,
+        request=PtyRequest(session_id=session, sequence=1, action=action),
     )
     assert decode_message(request.model_dump_json().encode(), RpcRequest).root == request
     with pytest.raises(ValidationError):
@@ -37,8 +45,13 @@ def test_wire_roundtrip_keeps_pty_action_typed(action):
 
 def test_review_wire_cannot_consume_a_claim_or_target_another_owner():
     owner = uuid4()
-    scope = dict(request_id=uuid4(), project_id=uuid4(), canonical_root=Path("/fixture"),
-                 owner_instance_id=owner, approval_id=uuid4())
+    scope = dict(
+        request_id=uuid4(),
+        project_id=uuid4(),
+        canonical_root=Path("/fixture"),
+        owner_instance_id=owner,
+        approval_id=uuid4(),
+    )
     approve = PtyAuthorityOperation(operation="approve", current_manifest_digest="a" * 64, **scope)
     wire = PtyReviewRequest(expected_instance_id=owner, call=approve)
     assert RpcRequest.model_validate_json(wire.model_dump_json()).root == wire
@@ -61,7 +74,9 @@ def test_client_to_original_worker_dispatch_rejects_wrong_job_and_does_not_repla
         return time.monotonic_ns() // 1000000
 
     pending = _pending()
-    session = pending.admit(pending.grant.digest, owner=pending.owner_instance_id, job=pending.job_id, now_ms=clock())
+    session = pending.admit(
+        pending.grant.digest, owner=pending.owner_instance_id, job=pending.job_id, now_ms=clock()
+    )
     events = deque([TerminalOutput("pty fixture ready\n")])
     cancellations = []
 
@@ -82,8 +97,16 @@ def test_client_to_original_worker_dispatch_rejects_wrong_job_and_does_not_repla
         return exchange_on_worker(worker, wire, deadline=deadline)
 
     with pytest.raises(ValueError, match="not available"):
-        RpcTerminalAttachment(exchange, session.owner_instance_id, uuid4(), session.session_id, deadline_ms=deadline)
-    attachment = RpcTerminalAttachment(exchange, session.owner_instance_id, session.job_id, session.session_id, deadline_ms=deadline)
+        RpcTerminalAttachment(
+            exchange, session.owner_instance_id, uuid4(), session.session_id, deadline_ms=deadline
+        )
+    attachment = RpcTerminalAttachment(
+        exchange,
+        session.owner_instance_id,
+        session.job_id,
+        session.session_id,
+        deadline_ms=deadline,
+    )
     assert attachment.receive(deadline_ms=deadline) == TerminalOutput("pty fixture ready\n")
     cancel = PtyRequest(session_id=session.session_id, sequence=1, action=PtyCancel())
     assert attachment.submit(cancel, deadline_ms=deadline) == "accepted"

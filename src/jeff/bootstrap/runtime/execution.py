@@ -112,13 +112,21 @@ def create_internal_execution(
 
 
 def reserve_reviewed_pty(
-    *, dispatcher: RuntimeDispatcher, owner: Ownership, storage: PostgresExecutionActor,
-    call: PtyLaunchCall, execution: ExecutionCoordinator, deadline: float,
+    *,
+    dispatcher: RuntimeDispatcher,
+    owner: Ownership,
+    storage: PostgresExecutionActor,
+    call: PtyLaunchCall,
+    execution: ExecutionCoordinator,
+    deadline: float,
 ) -> PtyReservation:
     """Private composition for one already-reviewed PTY; no approval or public CLI here."""
     from jeff.infrastructure.runtime_execution.guard_artifacts import InstalledGuardVerifier
     from jeff.infrastructure.runtime_execution.pty_docker import PtyDockerTransport
-    from jeff.infrastructure.runtime_execution.pty_launch import LaunchedPtyLifetime, PtyLaunchController
+    from jeff.infrastructure.runtime_execution.pty_launch import (
+        LaunchedPtyLifetime,
+        PtyLaunchController,
+    )
     from jeff.infrastructure.runtime_execution.pty_owned_backend import PtyOwnedBackend
     from jeff.infrastructure.runtime_pty_reservation import PtyLaunchRefused
 
@@ -126,7 +134,9 @@ def reserve_reviewed_pty(
     configuration = storage.execution_backend
     verifier, controller = execution.verifier, execution.controller
     if (
-        storage.owner is not owner or storage.snapshot().state != "ready" or configuration is None
+        storage.owner is not owner
+        or storage.snapshot().state != "ready"
+        or configuration is None
         or execution.instance_id != storage.instance_id
         or not isinstance(verifier, _runtime.DockerTargetInspector)
         or not isinstance(controller, _runtime.DockerJobController)
@@ -134,7 +144,9 @@ def reserve_reviewed_pty(
     ):
         raise _runtime.DockerBackendFault("docker_authority_required")
     cli = controller.backend
-    declarations = tuple(item for item in configuration.declarations if item.profile == call.job_manifest.profile)
+    declarations = tuple(
+        item for item in configuration.declarations if item.profile == call.job_manifest.profile
+    )
     if len(declarations) != 1:
         raise _runtime.DockerBackendFault("docker_target_mismatch")
 
@@ -148,7 +160,9 @@ def reserve_reviewed_pty(
             raise PtyLaunchRefused from None
         transport = PtyDockerTransport(cli, verifier, execution.inputs, declarations[0], cli.home)
         backend = PtyOwnedBackend(transport, cli, storage)
-        controller = PtyLaunchController(storage, backend, storage.instance_id, clock_ms=lambda: time.monotonic_ns() // 1_000_000)
+        controller = PtyLaunchController(
+            storage, backend, storage.instance_id, clock_ms=lambda: time.monotonic_ns() // 1_000_000
+        )
         end_ms = int(end * 1000)
         outcome = controller.start(call, deadline_ms=end_ms).outcome
         if outcome == "refused":

@@ -149,9 +149,13 @@ class DockerJobController:
         created_at: str | None = None,
     ) -> dict[str, object]:
         return policy.inspect_exact_owned(
-            container_id, created_at, ownership_labels(intent),
+            container_id,
+            created_at,
+            ownership_labels(intent),
             check_engine=lambda: self._engine(intent, deadline),
-            inspect=lambda: self.backend.inspect(intent.target.endpoint, container_id, deadline=deadline),
+            inspect=lambda: self.backend.inspect(
+                intent.target.endpoint, container_id, deadline=deadline
+            ),
         )
 
     @staticmethod

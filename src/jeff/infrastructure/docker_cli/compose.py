@@ -34,12 +34,12 @@ _DETAILS_FORMAT = (
     '{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},'
     '{{json (index .Config.Labels "com.docker.compose.project.config_files")}},'
     '{{json (index .Config.Labels "com.docker.compose.oneoff")}},{{json .State.Status}},'
-    '{{if .State.Health}}{{json .State.Health.Status}}'
-    '{{else if .Config.Healthcheck}}{{if .Config.Healthcheck.Test}}'
+    "{{if .State.Health}}{{json .State.Health.Status}}"
+    "{{else if .Config.Healthcheck}}{{if .Config.Healthcheck.Test}}"
     '{{if eq (index .Config.Healthcheck.Test 0) "NONE"}}"not_configured"'
     '{{else}}"unknown"{{end}}{{else}}"not_configured"{{end}}'
     '{{else}}"not_configured"{{end}},'
-    '{{if .NetworkSettings}}{{json .NetworkSettings.Ports}}{{else}}false{{end}}]'
+    "{{if .NetworkSettings}}{{json .NetworkSettings.Ports}}{{else}}false{{end}}]"
 )
 _STATES = {"created", "running", "paused", "restarting", "removing", "exited", "dead"}
 
@@ -112,8 +112,17 @@ class ComposeInspectionCLI(_DockerCLI):
         try:
             self._capture(
                 [
-                    str(self.binary), "--config", str(self.config), "--host", endpoint,
-                    "container", "logs", "--tail", str(COMPOSE_LOG_TAIL), "--", matches[0][0],
+                    str(self.binary),
+                    "--config",
+                    str(self.config),
+                    "--host",
+                    endpoint,
+                    "container",
+                    "logs",
+                    "--tail",
+                    str(COMPOSE_LOG_TAIL),
+                    "--",
+                    matches[0][0],
                 ],
                 self._environment(),
                 min(deadline, time.monotonic() + 5),
@@ -121,7 +130,9 @@ class ComposeInspectionCLI(_DockerCLI):
             )
         except DockerBackendFault as error:
             if error.code == "docker_output_limit":
-                return ComposeLogsData(compose_project=project, service=service, withheld="output_limit")
+                return ComposeLogsData(
+                    compose_project=project, service=service, withheld="output_limit"
+                )
             raise
         self.check()
         if self._socket(endpoint) != socket_identity or time.monotonic() >= deadline:
@@ -193,12 +204,12 @@ def _published_ports(raw: object) -> PublishedPorts | None:
                 )
     except ValueError:
         return None
-    return tuple(sorted(bindings, key=lambda b: (b.container_port, b.protocol, b.host_ip, b.host_port)))
+    return tuple(
+        sorted(bindings, key=lambda b: (b.container_port, b.protocol, b.host_ip, b.host_port))
+    )
 
 
-def parse_compose_status(
-    data: bytes, *, project: str, service: str, root: Path
-) -> ComposeStatus:
+def parse_compose_status(data: bytes, *, project: str, service: str, root: Path) -> ComposeStatus:
     """Project the list observation alone, without a separate health observation."""
     matches, ambiguous = _match_rows(data, project=project, service=service, root=root)
     return ComposeStatus(tuple(sorted(row[-1] for row in matches)), ambiguous)
@@ -223,11 +234,7 @@ def _match_rows(
             if not all(isinstance(field, str) for field in row):
                 raise ValueError
             cid, name, member, directory, config, oneoff, state = row
-            if (
-                re.fullmatch(r"[0-9a-f]{64}", cid) is None
-                or cid in seen
-                or state not in _STATES
-            ):
+            if re.fullmatch(r"[0-9a-f]{64}", cid) is None or cid in seen or state not in _STATES:
                 raise ValueError
         except (ValueError, RecursionError, DockerBackendFault):
             raise DockerBackendFault("docker_protocol_error") from None

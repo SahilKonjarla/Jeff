@@ -62,17 +62,24 @@ class ServiceWorkResult(_Fact):
     terminal_recorded: bool = False
     health_relay: HealthRelayEndpoint | None = None
     built_image: BuiltServiceImage | None = Field(default=None, exclude_if=lambda v: v is None)
-    build_failure_stage: BuildFailureStage | None = Field(default=None, exclude_if=lambda v: v is None)
+    build_failure_stage: BuildFailureStage | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
     @model_validator(mode="after")
     def confirmed_start_only(self) -> Self:
-        if self.health_relay is not None and (self.outcome != "running" or not self.terminal_recorded):
+        if self.health_relay is not None and (
+            self.outcome != "running" or not self.terminal_recorded
+        ):
             raise ValueError("Only a confirmed start can report a live relay.")
         if (self.built_image is not None) != (self.outcome == "built") or (
-            self.built_image is not None and (not self.terminal_recorded or self.built_image.manifest_digest is None)
+            self.built_image is not None
+            and (not self.terminal_recorded or self.built_image.manifest_digest is None)
         ):
             raise ValueError("Only an acknowledged build can report a verified image.")
-        if self.build_failure_stage is not None and (self.outcome != "unknown" or not self.terminal_recorded):
+        if self.build_failure_stage is not None and (
+            self.outcome != "unknown" or not self.terminal_recorded
+        ):
             raise ValueError("Only a recorded unknown can report a build failure stage.")
         return self
 
@@ -118,7 +125,9 @@ class ServiceBackend(Protocol):
         """Restart only the running original container; verify it running afterward."""
         ...
 
-    def pull(self, attempt: ServiceAttempt, *, deadline: float) -> Literal["acquired", "unknown"]: ...
+    def pull(
+        self, attempt: ServiceAttempt, *, deadline: float
+    ) -> Literal["acquired", "unknown"]: ...
 
     def remove(self, attempt: ServiceAttempt, *, deadline: float) -> RemovalOutcome: ...
 
@@ -135,14 +144,23 @@ class ReviewedServiceBuilder(Protocol):
         ...
 
     def build(
-        self, approved: ServiceBuild, *, reviewed_digest: str, deadline: float,
+        self,
+        approved: ServiceBuild,
+        *,
+        reviewed_digest: str,
+        deadline: float,
     ) -> BuiltServiceImage | Literal["unknown"]: ...
 
 
 class ServiceWorker:
     def __init__(
-        self, journal: ServiceJournal, backend: ServiceBackend, owner: UUID,
-        *, relays: ServiceRelays | None = None, builder: ReviewedServiceBuilder | None = None,
+        self,
+        journal: ServiceJournal,
+        backend: ServiceBackend,
+        owner: UUID,
+        *,
+        relays: ServiceRelays | None = None,
+        builder: ReviewedServiceBuilder | None = None,
     ) -> None:
         self._journal, self._backend, self._owner = journal, backend, owner
         self._relays, self._builder = relays, builder
@@ -160,14 +178,22 @@ class ServiceWorker:
 
     def execute(self, call: ServiceWork, deadline: float) -> ServiceWorkResult:
         """Verify before claiming; mutate only after a fresh claim and durable intent."""
+
         def reply(
             outcome: ServiceOutcome,
-            *, recorded: bool = False, relay: HealthRelayEndpoint | None = None,
-            built: BuiltServiceImage | None = None, stage: BuildFailureStage | None = None,
+            *,
+            recorded: bool = False,
+            relay: HealthRelayEndpoint | None = None,
+            built: BuiltServiceImage | None = None,
+            stage: BuildFailureStage | None = None,
         ) -> ServiceWorkResult:
             return ServiceWorkResult(
-                request_id=call.request_id, outcome=outcome, terminal_recorded=recorded,
-                health_relay=relay, built_image=built, build_failure_stage=stage,
+                request_id=call.request_id,
+                outcome=outcome,
+                terminal_recorded=recorded,
+                health_relay=relay,
+                built_image=built,
+                build_failure_stage=stage,
             )
 
         def operation(kind: Literal["show", "claim"]) -> ServiceAuthorityOperation:
@@ -184,7 +210,10 @@ class ServiceWorker:
         try:
             reviewed = self._journal.service_authority(operation("show"), deadline=deadline).record
             if (
-                (call.project_workflow and reviewed.manifest.action not in ("start", "stop", "remove"))
+                (
+                    call.project_workflow
+                    and reviewed.manifest.action not in ("start", "stop", "remove")
+                )
                 or reviewed.state != AuthorityState.APPROVED
                 or reviewed.owner_instance_id != self._owner
                 or reviewed.approval_id != call.approval_id
@@ -209,7 +238,9 @@ class ServiceWorker:
                 or record.claim_id != claimed.launch_claim
                 or record.claim_state != "claimed"
                 or record.model_dump(exclude={"state", "claim_id", "claim_state", "claimed_at_ms"})
-                != reviewed.model_dump(exclude={"state", "claim_id", "claim_state", "claimed_at_ms"})
+                != reviewed.model_dump(
+                    exclude={"state", "claim_id", "claim_state", "claimed_at_ms"}
+                )
             ):
                 return reply("unknown")
             attempt = ServiceAttempt(
@@ -226,7 +257,9 @@ class ServiceWorker:
         def uncertain(stage: BuildFailureStage | None = None) -> ServiceWorkResult:
             try:
                 self._journal.record_service(
-                    attempt, ServiceEvent(phase="unknown", build_failure_stage=stage), deadline=deadline
+                    attempt,
+                    ServiceEvent(phase="unknown", build_failure_stage=stage),
+                    deadline=deadline,
                 )
             except Exception:
                 return reply("unknown")
@@ -240,13 +273,17 @@ class ServiceWorker:
             try:
                 if self._builder is None or time.monotonic() >= deadline:
                     return uncertain()
-                artifact = self._builder.build(manifest, reviewed_digest=attempt.reviewed_digest, deadline=deadline)
+                artifact = self._builder.build(
+                    manifest, reviewed_digest=attempt.reviewed_digest, deadline=deadline
+                )
                 if not isinstance(artifact, BuiltServiceImage):
                     return uncertain()
                 built = BuiltServiceImage.model_validate(artifact.model_dump())
                 if (
-                    built.platform != manifest.platform or built.manifest_digest is None
-                    or built.image_id == manifest.base_image_id or time.monotonic() >= deadline
+                    built.platform != manifest.platform
+                    or built.manifest_digest is None
+                    or built.image_id == manifest.base_image_id
+                    or time.monotonic() >= deadline
                 ):
                     return uncertain("output_verify")
             except BuildStageFault as error:
@@ -256,7 +293,10 @@ class ServiceWorker:
             terminal, resources = "built", None
         elif isinstance(manifest, ServiceImagePull):
             try:
-                if time.monotonic() >= deadline or self._backend.pull(attempt, deadline=deadline) != "acquired":
+                if (
+                    time.monotonic() >= deadline
+                    or self._backend.pull(attempt, deadline=deadline) != "acquired"
+                ):
                     return uncertain()
             except Exception:
                 return uncertain()
@@ -311,14 +351,18 @@ class ServiceWorker:
             return uncertain()
         try:
             self._journal.record_service(
-                attempt, ServiceEvent(phase=terminal, resources=resources, built_image=built), deadline=deadline
+                attempt,
+                ServiceEvent(phase=terminal, resources=resources, built_image=built),
+                deadline=deadline,
             )
         except Exception:
             return reply("container_removed" if terminal == "container_removed" else "unknown")
         relay = None
         if (
-            terminal == "running" and resources is not None
-            and self._relays is not None and time.monotonic() < deadline
+            terminal == "running"
+            and resources is not None
+            and self._relays is not None
+            and time.monotonic() < deadline
         ):
             try:
                 candidate = self._relays.open(attempt, resources, deadline=deadline)

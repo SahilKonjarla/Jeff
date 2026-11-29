@@ -33,6 +33,7 @@ from .metadata import _Image, _json
 from .offline_buildkit import _build_argv
 from .service_build import VerifiedLocalBase, verify_image_layout
 from .transport import _DockerCLI, _safe_ancestors, _signature
+from .vm_buildkit_boot import _CPUS, _MEMORY, _boot
 
 _PINS = {
     "vfkit": (66431936, "0ed83fc8ca7aa708598835480dba1362406aa7cd1dab3b27464eb76327d9652d"),
@@ -42,8 +43,7 @@ _PINS = {
     "buildkitd": (75655996, "b26e07e38e071c29896830376bcf6c939781f4dcf3d90eff10208b5ed4436566"),
     "buildkit-runc": (13331168, "00f9fe709e81e7e16873d3dfa590be4f2193b015b2891b0bed9898c14be79547"),
 }
-_CPUS, _MEMORY, _OFFSET = 2, 3072, 1048576
-_MARKERS = (b"JEFF_BK_OFFLINE", b"JEFF_BK_WORKER_READY", b"JEFF_BK_BUILD_OK")
+_OFFSET = 1048576
 _GUEST_INIT = r"""#!/usr/bin/busybox sh
 set -eu
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME=/root
@@ -219,93 +219,6 @@ def _stage(
             entry("TRAILER!!!", 0)
     with (directory / "result.raw").open("xb") as out:
         out.truncate(_OFFSET + ARCHIVE_LIMIT)
-
-
-def _boot(directory: Path, end: float) -> None:
-    """Run the pinned guest with a serial log and an output disk, not a host share."""
-    console = directory / "console.log"
-    _budget(end)
-    # Deliberately no virtio-net, virtio-fs, vsock, REST endpoint or host device.
-    argv = (
-        "/usr/bin/arch",
-        "-arm64",
-        str(directory / "vfkit"),
-        "--cpus",
-        str(_CPUS),
-        "--memory",
-        str(_MEMORY),
-        "--bootloader",
-        f'linux,kernel={directory}/Image,initrd={directory}/initrd,cmdline="console=hvc0 rdinit=/init"',
-        "--device",
-        f"virtio-serial,logFilePath={console}",
-        "--device",
-        f"virtio-blk,path={directory}/result.raw",
-        "--device",
-        "virtio-rng",
-    )
-    process = subprocess.Popen(
-        argv,
-        cwd=directory,
-        env={"HOME": str(directory), "PATH": "/usr/bin:/bin", "LC_ALL": "C"},
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        cap = min(end, time.monotonic() + 100)
-        while process.poll() is None and time.monotonic() < cap:
-            if console.exists() and console.stat().st_size > 2 * 1024 * 1024:
-                raise DockerBackendFault("docker_output_limit")
-            time.sleep(0.025)
-        if not console.exists():
-            raise BuildStageFault("vm_boot")
-        with console.open("rb") as stream:
-            serial = stream.read(2 * 1024 * 1024 + 1)
-        markers = tuple(
-            match.rstrip(b"\r")
-            for match in re.findall(
-                rb"(?m)^JEFF_BK_(?:OFFLINE|WORKER_READY|BUILD_OK|FAIL:[a-z]+)\r?$",
-                serial,
-            )
-        )
-        if (
-            process.poll() != 0
-            or time.monotonic() >= end
-            or len(serial) > 2 * 1024 * 1024
-            or markers != _MARKERS
-        ):
-            stages: dict[bytes, BuildFailureStage] = {
-                b"mounts": "guest_setup",
-                b"offline": "guest_setup",
-                b"disk": "guest_setup",
-                b"base": "guest_setup",
-                b"worker": "guest_worker",
-                b"build": "guest_build",
-                b"export": "guest_export",
-            }
-            for marker in markers:
-                if marker.startswith(b"JEFF_BK_FAIL:"):
-                    raise BuildStageFault(
-                        stages.get(marker.removeprefix(b"JEFF_BK_FAIL:"), "vm_boot")
-                    )
-            inferred: BuildFailureStage = (
-                "guest_export"
-                if _MARKERS[2] in markers
-                else "guest_build"
-                if _MARKERS[1] in markers
-                else "guest_worker"
-                if _MARKERS[0] in markers
-                else "vm_boot"
-            )
-            raise BuildStageFault(inferred)
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=2)
 
 
 def _verified_result(

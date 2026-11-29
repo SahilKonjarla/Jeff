@@ -28,7 +28,9 @@ def _pinned_cli(target: ComposeStatusTarget, deadline: float) -> ComposeInspecti
 def compose_logs_reader(target: ComposeStatusTarget) -> ComposeLogsReader:
     def logs(project: Project, service: str, deadline: float) -> ComposeLogsSuccess | Failure:
         if not target.allow_logs or (project.project_id, project.root, service) != (
-            target.project_id, target.root, target.service
+            target.project_id,
+            target.root,
+            target.service,
         ):
             return compose_logs_failure("compose_logs_not_configured")
         deadline = min(deadline, time.monotonic() + 5)

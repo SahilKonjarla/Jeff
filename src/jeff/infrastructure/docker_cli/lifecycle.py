@@ -70,7 +70,11 @@ class DockerLifecycleCLI(_DockerCLI):
         return True
 
     def start_pty_attachment(
-        self, endpoint: str, container_id: str, *, deadline: float,
+        self,
+        endpoint: str,
+        container_id: str,
+        *,
+        deadline: float,
         retain: Callable[[subprocess.Popen[bytes]], None],
     ) -> None:
         """Start the original owned container on three pipes; never request a Docker TTY.
@@ -84,10 +88,25 @@ class DockerLifecycleCLI(_DockerCLI):
         if not math.isfinite(deadline) or time.monotonic() >= deadline:
             raise DockerBackendFault("docker_timeout")
         process = subprocess.Popen(
-            [str(self.binary), "--config", str(self.config), "--host", endpoint,
-             "container", "start", "--attach", "--interactive", "--", identifier],
-            cwd=self.config, env=self._environment(), close_fds=True,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            [
+                str(self.binary),
+                "--config",
+                str(self.config),
+                "--host",
+                endpoint,
+                "container",
+                "start",
+                "--attach",
+                "--interactive",
+                "--",
+                identifier,
+            ],
+            cwd=self.config,
+            env=self._environment(),
+            close_fds=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
         retain(process)
         self.check()
@@ -116,12 +135,20 @@ class DockerLifecycleCLI(_DockerCLI):
 
         if intent.target.binary != self.identity:
             raise DockerBackendFault("docker_target_mismatch")
-        return self._create_exact(create_arguments(intent), endpoint=intent.target.endpoint, deadline=deadline)
+        return self._create_exact(
+            create_arguments(intent), endpoint=intent.target.endpoint, deadline=deadline
+        )
 
     def create_pty(
-        self, claim: "PtyAuthorityResult", job: "GuardedExecutionManifest",
-        target: "VerifiedDockerTarget", inputs: "PreparedInputBinding", review: Path,
-        labels: dict[str, str], *, deadline: float,
+        self,
+        claim: "PtyAuthorityResult",
+        job: "GuardedExecutionManifest",
+        target: "VerifiedDockerTarget",
+        inputs: "PreparedInputBinding",
+        review: Path,
+        labels: dict[str, str],
+        *,
+        deadline: float,
     ) -> str:
         """Private fixed Create operation; staging and launch intent belong to the worker."""
         from jeff.infrastructure.runtime_execution.arguments import pty_create_arguments

@@ -18,7 +18,8 @@ def _executor(client: Callable[[], ProjectClient]) -> Callable[..., None]:
     def execute(operation: str, json_output: bool, **fields: str | UUID | bool) -> None:
         def dispatch(directory: Path) -> ServiceCommandSuccess | Failure:
             call = ProjectCall(
-                operation="service.lifecycle", directory=directory,
+                operation="service.lifecycle",
+                directory=directory,
                 service_command=ServiceCommand.model_validate({"operation": operation, **fields}),
             )
             reply = client().execute(call)
@@ -49,13 +50,16 @@ def register(docker_app: typer.Typer, client: Callable[[], ProjectClient]) -> No
         execute("propose-stop", json_output, start_job_id=start_job_id)
 
     @app.command("propose-restart")
-    def propose_restart(start_job_id: UUID, json_output: bool = typer.Option(False, "--json")) -> None:
+    def propose_restart(
+        start_job_id: UUID, json_output: bool = typer.Option(False, "--json")
+    ) -> None:
         """Review an in-place restart of the original running container."""
         execute("propose-restart", json_output, start_job_id=start_job_id)
 
     @app.command("propose-build")
     def propose_build(
-        service: str, no_cache: bool = typer.Option(False, "--no-cache"),
+        service: str,
+        no_cache: bool = typer.Option(False, "--no-cache"),
         json_output: bool = typer.Option(False, "--json"),
     ) -> None:
         """Review one offline fixture build with the configured VM worker."""
@@ -67,13 +71,16 @@ def register(docker_app: typer.Typer, client: Callable[[], ProjectClient]) -> No
         execute("propose-pull", json_output, service=service)
 
     @app.command("propose-remove")
-    def propose_remove(start_job_id: UUID, json_output: bool = typer.Option(False, "--json")) -> None:
+    def propose_remove(
+        start_job_id: UUID, json_output: bool = typer.Option(False, "--json")
+    ) -> None:
         """Review removal of the confirmed stopped container and its empty network."""
         execute("propose-remove", json_output, start_job_id=start_job_id)
 
     @app.command("approve")
     def approve(
-        approval_id: UUID, digest: str = typer.Option(..., "--digest"),
+        approval_id: UUID,
+        digest: str = typer.Option(..., "--digest"),
         json_output: bool = typer.Option(False, "--json"),
     ) -> None:
         """Approve exactly the reviewed digest without running the action."""
@@ -81,7 +88,8 @@ def register(docker_app: typer.Typer, client: Callable[[], ProjectClient]) -> No
 
     @app.command("apply")
     def apply(
-        approval_id: UUID, digest: str = typer.Option(..., "--digest"),
+        approval_id: UUID,
+        digest: str = typer.Option(..., "--digest"),
         json_output: bool = typer.Option(False, "--json"),
     ) -> None:
         """Apply a fresh approval once. Never replay an uncertain result."""
@@ -101,15 +109,20 @@ def register_project(root: typer.Typer, client: Callable[[], ProjectClient]) -> 
     @app.command("down")
     def down(
         start_job_id: UUID,
-        remove: bool = typer.Option(False, "--remove", help="Propose removal after a confirmed stop."),
+        remove: bool = typer.Option(
+            False, "--remove", help="Propose removal after a confirmed stop."
+        ),
         json_output: bool = typer.Option(False, "--json"),
     ) -> None:
         """Propose a stop, or separately propose removal of a confirmed stopped fixture."""
-        execute("propose-remove" if remove else "propose-stop", json_output, start_job_id=start_job_id)
+        execute(
+            "propose-remove" if remove else "propose-stop", json_output, start_job_id=start_job_id
+        )
 
     @app.command("approve")
     def approve(
-        approval_id: UUID, digest: str = typer.Option(..., "--digest"),
+        approval_id: UUID,
+        digest: str = typer.Option(..., "--digest"),
         json_output: bool = typer.Option(False, "--json"),
     ) -> None:
         """Approve the exact reviewed service digest without running it."""
@@ -117,7 +130,8 @@ def register_project(root: typer.Typer, client: Callable[[], ProjectClient]) -> 
 
     @app.command("apply")
     def apply(
-        approval_id: UUID, digest: str = typer.Option(..., "--digest"),
+        approval_id: UUID,
+        digest: str = typer.Option(..., "--digest"),
         json_output: bool = typer.Option(False, "--json"),
     ) -> None:
         """Apply a reviewed start, stop or removal; check readiness after start."""

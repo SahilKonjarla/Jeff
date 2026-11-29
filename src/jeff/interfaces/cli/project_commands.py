@@ -36,11 +36,19 @@ def register(
         def dispatch(
             directory: Path,
         ) -> (
-            Success | QuestionSuccess | ComposeStatusSuccess | ComposeLogsSuccess
-            | ProcessPortsSuccess | ProcessListSuccess | ServiceCommandSuccess | Failure
+            Success
+            | QuestionSuccess
+            | ComposeStatusSuccess
+            | ComposeLogsSuccess
+            | ProcessPortsSuccess
+            | ProcessListSuccess
+            | ServiceCommandSuccess
+            | Failure
         ):
             call = ProjectCall(
-                operation=operation, directory=directory, question=question,
+                operation=operation,
+                directory=directory,
+                question=question,
                 compose_service=compose_service,
             )
             reply = client().execute(call)

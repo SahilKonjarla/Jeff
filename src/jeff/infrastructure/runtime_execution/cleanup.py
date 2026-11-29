@@ -20,7 +20,11 @@ if TYPE_CHECKING:
 
 
 def _stop_remove_exact_pty(
-    backend: DockerLifecycleBackend, *, endpoint: str, container_id: str, deadline: float,
+    backend: DockerLifecycleBackend,
+    *,
+    endpoint: str,
+    container_id: str,
+    deadline: float,
     inspect_owned: Callable[[], dict[str, object]],
     check_engine: Callable[[], None],
     record_stop_intent: Callable[[], None],

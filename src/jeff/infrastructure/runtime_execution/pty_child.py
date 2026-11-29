@@ -56,7 +56,9 @@ def enter_pty_child(session: PtySession, pty: ChildPty, ops: PtyChildOps) -> Nev
     try:
         session = PtySession.model_validate(session.model_dump())
         if session.stage != "active" or pty.master.binding != (
-            session.owner_instance_id, session.job_id, session.session_id
+            session.owner_instance_id,
+            session.job_id,
+            session.session_id,
         ):
             raise PtyChildSetupFault("Child PTY does not match the live admission.")
         slave = pty.slave_fd

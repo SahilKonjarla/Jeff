@@ -44,26 +44,46 @@ def test_health_probe_verifies_the_target_before_fixed_exec(
         if kind == "info":
             row: object = "unexpected-engine" if fault == "engine" else _start().target.engine_id
         elif kind == "container":
-            assert args[:2] == ("container", "inspect") and args[-2:] == ("--", resources.container.id)
+            assert args[:2] == ("container", "inspect") and args[-2:] == (
+                "--",
+                resources.container.id,
+            )
             row = [
                 resources.container.id,
                 "changed" if fault == "birth" else resources.container.created_at,
-                _start().image_id, True, False, {},
+                _start().image_id,
+                True,
+                False,
+                {},
                 {"8000/tcp": [{"HostPort": "40001"}]} if fault == "published" else {},
                 [resources.network.id, "other", None]
-                if fault == "extra_network" else [resources.network.id, None],
+                if fault == "extra_network"
+                else [resources.network.id, None],
             ]
         elif kind == "network":
             assert args[:2] == ("network", "inspect") and args[-2:] == ("--", resources.network.id)
             row = [
-                resources.network.id, resources.network.created_at, fault != "not_internal", "bridge",
+                resources.network.id,
+                resources.network.created_at,
+                fault != "not_internal",
+                "bridge",
                 [resources.container.id, "foreign", None]
-                if fault == "foreign_peer" else [resources.container.id, None],
+                if fault == "foreign_peer"
+                else [resources.container.id, None],
             ]
         else:
             assert args == (
-                "container", "exec", "--user", "65534:65534", "--", resources.container.id,
-                "/usr/local/bin/python", "-I", "-B", "-c", service_health._PROBE,
+                "container",
+                "exec",
+                "--user",
+                "65534:65534",
+                "--",
+                resources.container.id,
+                "/usr/local/bin/python",
+                "-I",
+                "-B",
+                "-c",
+                service_health._PROBE,
             )
             assert 'connection.request("GET","/health")' in args[-1]
             assert 'HTTPConnection("127.0.0.1",8000' in args[-1]

@@ -5,7 +5,12 @@ from threading import get_ident
 from typing import Literal, Protocol
 
 from jeff.application.execution.pty_frames import encode_pty_frame
-from jeff.application.execution.pty_session import NativeTerminalGrant, PtyCancel, PtyRequest, PtySession
+from jeff.application.execution.pty_session import (
+    NativeTerminalGrant,
+    PtyCancel,
+    PtyRequest,
+    PtySession,
+)
 from jeff.application.execution.pty_terminal import TerminalEnd, TerminalOutput
 
 _UNKNOWN = TerminalEnd("unknown")
@@ -26,7 +31,9 @@ class OwnedTerminalLane(Protocol):
 class PtyWorkerSession:
     """A typed, single-worker session; never create, adopt, or retry a container."""
 
-    def __init__(self, session: PtySession, lane: OwnedTerminalLane, *, clock_ms: Callable[[], int]) -> None:
+    def __init__(
+        self, session: PtySession, lane: OwnedTerminalLane, *, clock_ms: Callable[[], int]
+    ) -> None:
         if session.stage != "active" or session.admitted_at_ms is None:
             raise ValueError("PTY requires an already-admitted session.")
         self._session, self._lane, self._clock = session, lane, clock_ms
@@ -38,8 +45,12 @@ class PtyWorkerSession:
 
     @classmethod
     def open(
-        cls, session: PtySession, lane: OwnedTerminalLane, *,
-        clock_ms: Callable[[], int], deadline_ms: int,
+        cls,
+        session: PtySession,
+        lane: OwnedTerminalLane,
+        *,
+        clock_ms: Callable[[], int],
+        deadline_ms: int,
     ) -> "PtyWorkerSession":
         """Wait for the original guest's ready event before exposing the client port."""
         worker = cls(session, lane, clock_ms=clock_ms)
@@ -84,7 +95,9 @@ class PtyWorkerSession:
 
     def _accept_end(self, event: TerminalEnd, now: int) -> None:
         if event.outcome != "unknown":
-            self._session = self._session.finish(event.outcome, now_ms=now, exit_code=event.exit_code)
+            self._session = self._session.finish(
+                event.outcome, now_ms=now, exit_code=event.exit_code
+            )
         self._end = event if event.outcome != "unknown" else _UNKNOWN
 
     def receive(self, *, deadline_ms: int) -> TerminalOutput | TerminalEnd | None:
@@ -107,12 +120,18 @@ class PtyWorkerSession:
             if not isinstance(event, TerminalOutput):
                 raise ValueError("Invalid PTY output event.")
             if not self._ready:
-                ready = "native fixture ready\n" if isinstance(self._session.grant, NativeTerminalGrant) else "pty fixture ready\n"
+                ready = (
+                    "native fixture ready\n"
+                    if isinstance(self._session.grant, NativeTerminalGrant)
+                    else "pty fixture ready\n"
+                )
                 if event.text != ready:
                     raise ValueError("PTY readiness not confirmed.")
                 self._ready = True
             self._output_bytes += len(event.text)
-            if self._output_bytes > 16384 or any(c != "\n" and not " " <= c <= "~" for c in event.text):
+            if self._output_bytes > 16384 or any(
+                c != "\n" and not " " <= c <= "~" for c in event.text
+            ):
                 raise ValueError("Invalid PTY output.")
             return event
         except Exception:

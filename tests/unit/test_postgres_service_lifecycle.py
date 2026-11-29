@@ -55,7 +55,11 @@ class _Database:
             result = (1,) if self.removal_schema_ready else None
         elif sql.startswith("SELECT job_id,attempt,phase"):
             result = next(
-                ((job, row[2], row[3]) for job, row in self.attempts.items() if row[1] == params[0]),
+                (
+                    (job, row[2], row[3])
+                    for job, row in self.attempts.items()
+                    if row[1] == params[0]
+                ),
                 None,
             )
         elif sql.startswith("SELECT 1 FROM jeff_proof.projects"):
@@ -64,14 +68,21 @@ class _Database:
             result = self.operations.get(params[0])
         elif sql.startswith("SELECT payload FROM jeff_proof.authorities WHERE "):
             if "WHERE claim_id=" in sql:
-                result = next(((raw,) for claim, raw in self.authorities.values() if claim == params[0]), None)
+                result = next(
+                    ((raw,) for claim, raw in self.authorities.values() if claim == params[0]), None
+                )
             elif params[0] in self.authorities:
                 result = (self.authorities[params[0]][1],)
         elif sql.startswith("SELECT 1 FROM jeff_proof.authorities"):
-            result = (1,) if any(
-                claim["claim_state"] in ("claimed", "unknown")
-                for _, claim in self.authorities.values() if isinstance(claim, dict)
-            ) else None
+            result = (
+                (1,)
+                if any(
+                    claim["claim_state"] in ("claimed", "unknown")
+                    for _, claim in self.authorities.values()
+                    if isinstance(claim, dict)
+                )
+                else None
+            )
         elif sql.startswith("INSERT INTO jeff_proof.authorities"):
             self.authorities[params[0]] = (None, json.loads(str(params[1])))
         elif sql.startswith("UPDATE jeff_proof.authorities"):
@@ -127,16 +138,25 @@ def test_service_claim_and_terminal_facts_share_writer_transaction(
 
     def claim(action: ServiceAction) -> ServiceAuthorityRecord:
         op = ServiceAuthorityOperation(
-            operation="propose", request_id=uuid4(), project_id=action.target.project_id,
-            canonical_root=action.target.root, owner_instance_id=owner, manifest=action,
+            operation="propose",
+            request_id=uuid4(),
+            project_id=action.target.project_id,
+            canonical_root=action.target.root,
+            owner_instance_id=owner,
+            manifest=action,
             current_manifest_digest=action.digest,
         )
         proposed = storage.service_authority(op, deadline=deadline)
         with pytest.raises(ReviewFault, match="execution_not_found"):
             find_authority(db, proposed.record.approval_id)
         approve = ServiceAuthorityOperation.model_validate(
-            op.model_dump() | dict(operation="approve", request_id=uuid4(), manifest=None,
-                                  approval_id=proposed.record.approval_id)
+            op.model_dump()
+            | dict(
+                operation="approve",
+                request_id=uuid4(),
+                manifest=None,
+                approval_id=proposed.record.approval_id,
+            )
         )
         storage.service_authority(approve, deadline=deadline)
         call = approve.model_copy(update=dict(operation="claim", request_id=uuid4()))
@@ -156,12 +176,17 @@ def test_service_claim_and_terminal_facts_share_writer_transaction(
         attempt = _attempt(claim(action))
         output = BuiltServiceImage(image_id="sha256:" + "a" * 64, platform=action.platform)
         with pytest.raises(ReviewFault):
-            storage.record_service(attempt, ServiceEvent(phase="built", built_image=output), deadline=deadline)
+            storage.record_service(
+                attempt, ServiceEvent(phase="built", built_image=output), deadline=deadline
+            )
         storage.record_service(attempt, ServiceEvent(phase="intent"), deadline=deadline)
         with pytest.raises(ReviewFault):
-            storage.record_service(attempt, ServiceEvent(phase="built", built_image=output), deadline=deadline)
+            storage.record_service(
+                attempt, ServiceEvent(phase="built", built_image=output), deadline=deadline
+            )
         terminal_event = ServiceEvent(
-            phase="built", built_image=output.model_copy(update={"manifest_digest": "sha256:" + "b" * 64}),
+            phase="built",
+            built_image=output.model_copy(update={"manifest_digest": "sha256:" + "b" * 64}),
         )
         storage.record_service(attempt, terminal_event, deadline=deadline)
         assert db.attempts[attempt.job_id][-1] == "built" and len(db.events[attempt.job_id]) == 2
@@ -173,7 +198,8 @@ def test_service_claim_and_terminal_facts_share_writer_transaction(
     start = _attempt(record)
     with pytest.raises(ReviewFault):
         storage.record_service(
-            start.model_copy(update={"claim_id": uuid4()}), ServiceEvent(phase="intent"),
+            start.model_copy(update={"claim_id": uuid4()}),
+            ServiceEvent(phase="intent"),
             deadline=deadline,
         )
     storage.record_service(start, ServiceEvent(phase="intent"), deadline=deadline)

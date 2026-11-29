@@ -39,7 +39,10 @@ def test_logs_refuse_without_exclusive_fixture_match(
     monkeypatch.setattr(cli, "_capture", forbidden)
     with pytest.raises(DockerBackendFault, match="docker_target_mismatch"):
         cli.compose_logs(
-            endpoint=_ENDPOINT, project="sandbox-project", service="api", root=_ROOT,
+            endpoint=_ENDPOINT,
+            project="sandbox-project",
+            service="api",
+            root=_ROOT,
             deadline=time.monotonic() + 5,
         )
 
@@ -84,7 +87,10 @@ def test_log_capture_with_real_pipes_and_no_process(
 
     def logs():
         return cli.compose_logs(
-            endpoint=_ENDPOINT, project="sandbox-project", service="api", root=_ROOT,
+            endpoint=_ENDPOINT,
+            project="sandbox-project",
+            service="api",
+            root=_ROOT,
             deadline=time.monotonic() + 5,
         )
 

@@ -36,8 +36,14 @@ from .compose_status import ComposeName
 
 class ServiceCommand(_Fact):
     operation: Literal[
-        "propose-start", "propose-stop", "propose-restart", "propose-remove", "propose-pull",
-        "propose-build", "approve", "apply",
+        "propose-start",
+        "propose-stop",
+        "propose-restart",
+        "propose-remove",
+        "propose-pull",
+        "propose-build",
+        "approve",
+        "apply",
     ]
     service: ComposeName | None = None
     start_job_id: UUID | None = None
@@ -50,8 +56,10 @@ class ServiceCommand(_Fact):
     def exact_arguments(self) -> Self:
         targeted = self.operation in ("approve", "apply")
         if (
-            (self.service is not None) != (self.operation in ("propose-start", "propose-pull", "propose-build"))
-            or (self.start_job_id is not None) != (self.operation in ("propose-stop", "propose-restart", "propose-remove"))
+            (self.service is not None)
+            != (self.operation in ("propose-start", "propose-pull", "propose-build"))
+            or (self.start_job_id is not None)
+            != (self.operation in ("propose-stop", "propose-restart", "propose-remove"))
             or (self.approval_id is not None) != targeted
             or (self.digest is not None) != targeted
             or (self.project_workflow and self.operation != "apply")
@@ -81,7 +89,13 @@ class ServiceCommandSuccess(_Fact):
 
 class ServiceReviewJournal(ServiceJournal, Protocol):
     def service_stop_manifest(
-        self, project: Project, job_id: UUID, *, deadline: float, restart: bool = False, remove: bool = False
+        self,
+        project: Project,
+        job_id: UUID,
+        *,
+        deadline: float,
+        restart: bool = False,
+        remove: bool = False,
     ) -> ExistingServiceAction: ...
 
 
@@ -100,9 +114,14 @@ def service_failure(code: str = "service_unavailable") -> Failure:
 
 class ServiceCommands:
     def __init__(
-        self, journal: ServiceReviewJournal, backend: ServiceBackend,
-        worker: ServiceWorker, start: ServiceStart, owner: UUID,
-        *, pull_registry_digest: str | None = None,
+        self,
+        journal: ServiceReviewJournal,
+        backend: ServiceBackend,
+        worker: ServiceWorker,
+        start: ServiceStart,
+        owner: UUID,
+        *,
+        pull_registry_digest: str | None = None,
         readiness: Callable[[HealthRelayEndpoint, float], bool] | None = None,
     ) -> None:
         self._journal = journal
@@ -125,8 +144,11 @@ class ServiceCommands:
             assert command.approval_id is not None and command.digest is not None
             result = self._worker.execute(
                 ServiceWork(
-                    request_id=request_id, project_id=project.project_id, canonical_root=project.root,
-                    approval_id=command.approval_id, reviewed_digest=command.digest,
+                    request_id=request_id,
+                    project_id=project.project_id,
+                    canonical_root=project.root,
+                    approval_id=command.approval_id,
+                    reviewed_digest=command.digest,
                     project_workflow=command.project_workflow,
                 ),
                 deadline,
@@ -137,7 +159,11 @@ class ServiceCommands:
             if command.project_workflow and result.outcome == "running":
                 readiness = "unconfirmed"
                 relay = result.health_relay
-                if self._readiness is not None and relay is not None and relay.owner_instance_id == self._owner:
+                if (
+                    self._readiness is not None
+                    and relay is not None
+                    and relay.owner_instance_id == self._owner
+                ):
                     try:
                         if time.monotonic() < deadline and self._readiness(relay, deadline):
                             readiness = "ready"
@@ -147,14 +173,20 @@ class ServiceCommands:
 
         def authority(
             operation: Literal["show", "propose", "approve"],
-            *, manifest: ServiceAction | None = None,
+            *,
+            manifest: ServiceAction | None = None,
             digest: str | None = None,
         ) -> ServiceAuthorityRecord:
             return self._journal.service_authority(
                 ServiceAuthorityOperation(
-                    operation=operation, request_id=request_id, project_id=project.project_id,
-                    canonical_root=project.root, owner_instance_id=self._owner,
-                    approval_id=command.approval_id, manifest=manifest, current_manifest_digest=digest,
+                    operation=operation,
+                    request_id=request_id,
+                    project_id=project.project_id,
+                    canonical_root=project.root,
+                    owner_instance_id=self._owner,
+                    approval_id=command.approval_id,
+                    manifest=manifest,
+                    current_manifest_digest=digest,
                 ),
                 deadline=deadline,
             ).record
@@ -176,26 +208,34 @@ class ServiceCommands:
                 if command.service != target.service or self._pull_registry_digest is None:
                     return service_failure()
                 action = ServiceImagePull(
-                    target=target, registry_digest=self._pull_registry_digest,
-                    image_id=self._start.image_id, platform=self._start.platform,
+                    target=target,
+                    registry_digest=self._pull_registry_digest,
+                    image_id=self._start.image_id,
+                    platform=self._start.platform,
                     configuration_digest=self._start.configuration_digest,
                 )
             elif command.operation in ("propose-stop", "propose-restart", "propose-remove"):
                 assert command.start_job_id is not None
                 action = self._journal.service_stop_manifest(
-                    project, command.start_job_id, deadline=deadline,
+                    project,
+                    command.start_job_id,
+                    deadline=deadline,
                     restart=command.operation == "propose-restart",
                     remove=command.operation == "propose-remove",
                 )
             else:
                 existing = authority("show")
-                if existing.manifest_digest != command.digest or existing.state != AuthorityState.PENDING:
+                if (
+                    existing.manifest_digest != command.digest
+                    or existing.state != AuthorityState.PENDING
+                ):
                     return service_failure("service_conflict")
                 action = existing.manifest
             if action.target != target:
                 return service_failure("service_target_unconfirmed")
             verified = (
-                self._worker.verify(action, deadline=deadline) if isinstance(action, ServiceBuild)
+                self._worker.verify(action, deadline=deadline)
+                if isinstance(action, ServiceBuild)
                 else self._backend.verify(action, deadline=deadline)
             )
             if verified != action.digest:
@@ -203,18 +243,29 @@ class ServiceCommands:
             if time.monotonic() >= deadline:
                 return service_failure("service_conflict")
             record = (
-                authority("approve", digest=action.digest) if command.operation == "approve"
+                authority("approve", digest=action.digest)
+                if command.operation == "approve"
                 else authority("propose", manifest=action, digest=action.digest)
             )
-            return ServiceCommandSuccess(data=ServiceReview(
-                approval_id=record.approval_id, job_id=record.job_id, manifest=record.manifest,
-                digest=record.manifest_digest, state=record.state, expires_at_ms=record.expires_at_ms,
-            ))
+            return ServiceCommandSuccess(
+                data=ServiceReview(
+                    approval_id=record.approval_id,
+                    job_id=record.job_id,
+                    manifest=record.manifest,
+                    digest=record.manifest_digest,
+                    state=record.state,
+                    expires_at_ms=record.expires_at_ms,
+                )
+            )
         except DockerBackendFault:
             return service_failure("service_target_unconfirmed")
         except ReviewFault as error:
-            return service_failure({
-                "storage_unrecognized": "service_unavailable", "execution_not_found": "service_not_found",
-                "execution_conflict": "service_conflict", "execution_expired": "service_conflict",
-                "execution_target_mismatch": "service_target_unconfirmed",
-            }.get(error.code, "service_review_unknown"))
+            return service_failure(
+                {
+                    "storage_unrecognized": "service_unavailable",
+                    "execution_not_found": "service_not_found",
+                    "execution_conflict": "service_conflict",
+                    "execution_expired": "service_conflict",
+                    "execution_target_mismatch": "service_target_unconfirmed",
+                }.get(error.code, "service_review_unknown")
+            )

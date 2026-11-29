@@ -14,8 +14,11 @@ def test_echo_size_and_exit_use_only_supplied_streams() -> None:
     sizes = iter([os.terminal_size((80, 24)), os.terminal_size((120, 40))])
     assert interact(source, output, lambda: next(sizes)) == 0
     assert output.getvalue().splitlines() == [
-        b"pty fixture ready", b"echo: hello", b"rows=24 columns=80",
-        b"rows=40 columns=120", b"bye",
+        b"pty fixture ready",
+        b"echo: hello",
+        b"rows=24 columns=80",
+        b"rows=40 columns=120",
+        b"bye",
     ]
     assert source.read() == b"ignored\n"
 

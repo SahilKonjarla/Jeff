@@ -6,10 +6,17 @@ from uuid import uuid4
 
 import pytest
 
-from jeff.application.execution.pty_authority import PtyAuthorityRecord, PtyAuthorityResult, PtyManifest
+from jeff.application.execution.pty_authority import (
+    PtyAuthorityRecord,
+    PtyAuthorityResult,
+    PtyManifest,
+)
 from jeff.application.execution.pty_frames import PtyFrameFault
 from jeff.domain.execution import AuthorityState
-from jeff.infrastructure.runtime_execution.pty_admission import OneShotPtyAdmission, PtyHandoffIssuer
+from jeff.infrastructure.runtime_execution.pty_admission import (
+    OneShotPtyAdmission,
+    PtyHandoffIssuer,
+)
 from jeff.infrastructure.runtime_execution.pty_bootstrap import (
     _CHALLENGE,
     _HANDOFF,
@@ -44,14 +51,27 @@ def _issuer():
     pending = _pending()
     claim, project = uuid4(), uuid4()
     manifest = PtyManifest(
-        kind="interactive_pty_v1", project_id=project, canonical_root=Path("/fixture"),
-        session_id=pending.session_id, grant=pending.grant,
+        kind="interactive_pty_v1",
+        project_id=project,
+        canonical_root=Path("/fixture"),
+        session_id=pending.session_id,
+        grant=pending.grant,
     )
     record = PtyAuthorityRecord(
-        proposal_id=uuid4(), approval_id=uuid4(), job_id=pending.job_id, project_id=project,
-        canonical_root=manifest.canonical_root, owner_instance_id=pending.owner_instance_id,
-        manifest=manifest, manifest_digest=manifest.digest, state=AuthorityState.CONSUMED,
-        created_at_ms=1, expires_at_ms=10, claim_id=claim, claim_state="claimed", claimed_at_ms=2,
+        proposal_id=uuid4(),
+        approval_id=uuid4(),
+        job_id=pending.job_id,
+        project_id=project,
+        canonical_root=manifest.canonical_root,
+        owner_instance_id=pending.owner_instance_id,
+        manifest=manifest,
+        manifest_digest=manifest.digest,
+        state=AuthorityState.CONSUMED,
+        created_at_ms=1,
+        expires_at_ms=10,
+        claim_id=claim,
+        claim_state="claimed",
+        claimed_at_ms=2,
     )
     return pending, claim, PtyHandoffIssuer(PtyAuthorityResult(record=record, launch_claim=claim))
 
@@ -69,8 +89,11 @@ def test_one_shot_bootstrap_stops_at_the_next_interactive_frame() -> None:
     assert guest.writes == [challenge] and guest.source.read() == b"JPT1"
     assert received.key == _KEY and _KEY.decode() not in repr(received)
     verifier = OneShotPtyAdmission.authenticate(
-        issuer.review, expected_claim_id=claim, guest_challenge=_CHOICE.hex(),
-        message=received.handoff, key=received.key,
+        issuer.review,
+        expected_claim_id=claim,
+        guest_challenge=_CHOICE.hex(),
+        message=received.handoff,
+        key=received.key,
     )
     assert admit_guest_session(pending, verifier, now_ms=100).stage == "active"
     with pytest.raises(PtyFrameFault, match="do not replay"):
@@ -83,7 +106,9 @@ def test_one_shot_bootstrap_stops_at_the_next_interactive_frame() -> None:
 def test_guest_refuses_incomplete_or_mismatched_bootstrap(fault: str) -> None:
     _, _, issuer = _issuer()
     host = Lane(_CHALLENGE.pack(b"JPQ1", _CHOICE))
-    ControllerPtyBootstrap(host, lambda: 100).send(issuer, deadline_ms=200, random_bytes=lambda n: _KEY)
+    ControllerPtyBootstrap(host, lambda: 100).send(
+        issuer, deadline_ms=200, random_bytes=lambda n: _KEY
+    )
     frame = host.writes[0]
     if fault == "tampered":
         frame = frame[:-1] + bytes([frame[-1] ^ 1])
@@ -91,7 +116,8 @@ def test_guest_refuses_incomplete_or_mismatched_bootstrap(fault: str) -> None:
     startup = GuestPtyBootstrap(guest, lambda: 100)
     with pytest.raises(PtyFrameFault):
         startup.receive(
-            deadline_ms=200, random_bytes=lambda n: b"d" * 32 if fault == "wrong_challenge" else _CHOICE,
+            deadline_ms=200,
+            random_bytes=lambda n: b"d" * 32 if fault == "wrong_challenge" else _CHOICE,
         )
     with pytest.raises(PtyFrameFault, match="do not replay"):
         startup.receive(deadline_ms=200)
@@ -104,7 +130,9 @@ def test_controller_does_not_retry_or_send_after_timeout(fault: str) -> None:
     challenge = _CHALLENGE.pack(b"JPQ1", _CHOICE)
     lane = Lane(challenge[:-1] if fault == "truncated" else challenge, short=fault == "short_write")
     ticks = iter((100, 100, 200))
-    controller = ControllerPtyBootstrap(lane, (lambda: next(ticks)) if fault == "timeout" else lambda: 100)
+    controller = ControllerPtyBootstrap(
+        lane, (lambda: next(ticks)) if fault == "timeout" else lambda: 100
+    )
     with pytest.raises(PtyFrameFault):
         controller.send(issuer, deadline_ms=200, random_bytes=lambda n: _KEY)
     assert len(lane.writes) == (1 if fault == "short_write" else 0)

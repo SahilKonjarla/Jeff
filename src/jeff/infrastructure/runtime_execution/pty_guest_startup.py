@@ -48,15 +48,27 @@ class GuestStartup:
     """One owning worker consumes one startup attempt, even on refusal."""
 
     def __init__(
-        self, pending: PtySession, review: PtyApprovalEnvelope, *, expected_claim_id: UUID,
-        guest_challenge: str, key: bytes, startup_deadline_ms: int,
-        clock_ms: Callable[[], int], io: GuestStartupIO,
+        self,
+        pending: PtySession,
+        review: PtyApprovalEnvelope,
+        *,
+        expected_claim_id: UUID,
+        guest_challenge: str,
+        key: bytes,
+        startup_deadline_ms: int,
+        clock_ms: Callable[[], int],
+        io: GuestStartupIO,
     ) -> None:
         self._worker = get_ident()
         self._attempt: Callable[[], ParentResult] | None = lambda: _run_interactive_guest(
-            pending, review, expected_claim_id=expected_claim_id,
-            guest_challenge=guest_challenge, key=key, startup_deadline_ms=startup_deadline_ms,
-            clock_ms=clock_ms, io=io,
+            pending,
+            review,
+            expected_claim_id=expected_claim_id,
+            guest_challenge=guest_challenge,
+            key=key,
+            startup_deadline_ms=startup_deadline_ms,
+            clock_ms=clock_ms,
+            io=io,
         )
 
     def run(self) -> ParentResult:
@@ -69,20 +81,33 @@ class GuestStartup:
 
 
 def _run_interactive_guest(
-    pending: PtySession, review: PtyApprovalEnvelope, *, expected_claim_id: UUID,
-    guest_challenge: str, key: bytes, startup_deadline_ms: int,
-    clock_ms: Callable[[], int], io: GuestStartupIO,
+    pending: PtySession,
+    review: PtyApprovalEnvelope,
+    *,
+    expected_claim_id: UUID,
+    guest_challenge: str,
+    key: bytes,
+    startup_deadline_ms: int,
+    clock_ms: Callable[[], int],
+    io: GuestStartupIO,
 ) -> ParentResult:
     """Authenticate before allocating; refuse early, and never replay a launch."""
     if pending.stage != "pending" or type(key) is not bytes or len(key) != 32:
         raise PtyFrameFault("Interactive guest startup is not eligible for admission.")
     before = clock_ms()
-    if type(before) is not int or type(startup_deadline_ms) is not int or not 0 <= before < startup_deadline_ms:
+    if (
+        type(before) is not int
+        or type(startup_deadline_ms) is not int
+        or not 0 <= before < startup_deadline_ms
+    ):
         raise PtyFrameFault("Interactive guest admission deadline is unavailable.")
     message = io.receive_handoff(deadline_ms=startup_deadline_ms)
     verifier = OneShotPtyAdmission.authenticate(
-        review, expected_claim_id=expected_claim_id, guest_challenge=guest_challenge,
-        message=message, key=key,
+        review,
+        expected_claim_id=expected_claim_id,
+        guest_challenge=guest_challenge,
+        message=message,
+        key=key,
     )
     admitted_at = clock_ms()
     if type(admitted_at) is not int or not before <= admitted_at < startup_deadline_ms:
@@ -104,8 +129,13 @@ def _run_interactive_guest(
         with allocate_guest_pty(admitted) as pair:
             bridge = GuestPtyBridge(admitted, pair.master, clock_ms=clock_ms)
             source = GuestDescriptorIO(
-                admitted, io.frame_fd, pair.master, clock_ms=clock_ms,
-                lifecycle=io.lifecycle, publish=io.publish, stop=stop_once,
+                admitted,
+                io.frame_fd,
+                pair.master,
+                clock_ms=clock_ms,
+                lifecycle=io.lifecycle,
+                publish=io.publish,
+                stop=stop_once,
             )
             now = clock_ms()
             if type(now) is not int or not admitted_at <= now < launch_deadline:

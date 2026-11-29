@@ -11,7 +11,9 @@ from jeff.application.execution import DockerBackendFault
 from jeff.infrastructure.runtime_execution import guard_artifacts
 
 
-@pytest.mark.parametrize("fault", [None, "digest", "platform", "missing", "changed", "mode", "symlink"])
+@pytest.mark.parametrize(
+    "fault", [None, "digest", "platform", "missing", "changed", "mode", "symlink"]
+)
 def test_every_installed_guest_artifact_must_match(tmp_path, monkeypatch, fault):
     pins = []
     paths = []
@@ -40,7 +42,9 @@ def test_every_installed_guest_artifact_must_match(tmp_path, monkeypatch, fault)
     platform = "linux/amd64" if fault == "platform" else "linux/arm64"
     deadline = time.monotonic() + 5
     if fault is None:
-        assert guard_artifacts.pty_artifact_paths(platform, digest, deadline=deadline) == tuple(paths)
+        assert guard_artifacts.pty_artifact_paths(platform, digest, deadline=deadline) == tuple(
+            paths
+        )
     else:
         with pytest.raises(DockerBackendFault):
             guard_artifacts.pty_artifact_paths(platform, digest, deadline=deadline)
@@ -49,8 +53,12 @@ def test_every_installed_guest_artifact_must_match(tmp_path, monkeypatch, fault)
 def test_proof_bytes_are_present_and_declared_as_package_data():
     root = Path(__file__).resolve().parents[2]
     settings = tomllib.loads((root / "pyproject.toml").read_text())
-    declared = settings["tool"]["setuptools"]["package-data"]["jeff.infrastructure.runtime_execution"]
+    declared = settings["tool"]["setuptools"]["package-data"][
+        "jeff.infrastructure.runtime_execution"
+    ]
     paths = guard_artifacts.pty_artifact_paths(
-        "linux/arm64", guard_artifacts.pty_artifact_digest(), deadline=time.monotonic() + 5,
+        "linux/arm64",
+        guard_artifacts.pty_artifact_digest(),
+        deadline=time.monotonic() + 5,
     )
     assert len(paths) == 3 and all(path.name in declared for path in paths)

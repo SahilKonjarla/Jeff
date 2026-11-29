@@ -89,7 +89,9 @@ class PtyAuthorityRecord(_Model):
     claimed_at_ms: StrictInt | None = Field(default=None, ge=0)
     launch_intent_recorded: Literal[True] | None = None
     container_birth: PtyContainerBirth | None = None
-    native_pid: StrictInt | None = Field(default=None, ge=1, le=2**31 - 1, exclude_if=lambda value: value is None)
+    native_pid: StrictInt | None = Field(
+        default=None, ge=1, le=2**31 - 1, exclude_if=lambda value: value is None
+    )
     stop_phase: Literal["intent", "cancelled"] | None = None
     exit_phase: Literal["remove_intent", "exited"] | None = None
     exit_code: StrictInt | None = Field(default=None, ge=0, le=255)
@@ -113,12 +115,18 @@ class PtyAuthorityRecord(_Model):
             or (self.exit_phase is not None and (birth is None or self.stop_phase is not None))
             or (self.stop_phase == "cancelled" and self.claim_state != "finished")
             or (self.exit_phase == "exited" and self.claim_state != "finished")
-            or any((value is not None) != consumed for value in (
-                self.claim_id, self.claim_state, self.claimed_at_ms,
-            ))
-            or (self.claimed_at_ms is not None and not (
-                self.created_at_ms <= self.claimed_at_ms < self.expires_at_ms
-            ))
+            or any(
+                (value is not None) != consumed
+                for value in (
+                    self.claim_id,
+                    self.claim_state,
+                    self.claimed_at_ms,
+                )
+            )
+            or (
+                self.claimed_at_ms is not None
+                and not (self.created_at_ms <= self.claimed_at_ms < self.expires_at_ms)
+            )
         ):
             raise ValueError("Interactive review or claim facts do not match.")
         return self

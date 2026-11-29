@@ -35,22 +35,42 @@ from jeff.infrastructure.runtime_dispatch import RuntimeDispatcher
 from test_compose_lifecycle import _resources, _start, _stop
 
 
-@pytest.mark.parametrize("fault", [None, "unconfigured", "worker_changed", "intent_ack", "build", "build_stage", "built_ack"])
+@pytest.mark.parametrize(
+    "fault",
+    [None, "unconfigured", "worker_changed", "intent_ack", "build", "build_stage", "built_ack"],
+)
 def test_build_needs_verified_worker_and_acknowledged_intent(fault: str | None) -> None:
     owner = uuid4()
-    action = FixtureBuildAdapter(_start(), b"fixture", worker_digest="c" * 64).manifest(no_cache=True)
+    action = FixtureBuildAdapter(_start(), b"fixture", worker_digest="c" * 64).manifest(
+        no_cache=True
+    )
     approved = ServiceAuthorityRecord(
-        proposal_id=uuid4(), approval_id=uuid4(), job_id=uuid4(),
-        project_id=action.target.project_id, canonical_root=action.target.root, owner_instance_id=owner,
-        manifest=action, manifest_digest=action.digest, state=AuthorityState.APPROVED,
-        created_at_ms=1, expires_at_ms=10000,
+        proposal_id=uuid4(),
+        approval_id=uuid4(),
+        job_id=uuid4(),
+        project_id=action.target.project_id,
+        canonical_root=action.target.root,
+        owner_instance_id=owner,
+        manifest=action,
+        manifest_digest=action.digest,
+        state=AuthorityState.APPROVED,
+        created_at_ms=1,
+        expires_at_ms=10000,
     )
     claim = uuid4()
-    consumed = ServiceAuthorityRecord.model_validate(approved.model_dump() | {
-        "state": AuthorityState.CONSUMED, "claim_id": claim, "claim_state": "claimed", "claimed_at_ms": 2,
-    })
+    consumed = ServiceAuthorityRecord.model_validate(
+        approved.model_dump()
+        | {
+            "state": AuthorityState.CONSUMED,
+            "claim_id": claim,
+            "claim_state": "claimed",
+            "claimed_at_ms": 2,
+        }
+    )
     artifact = BuiltServiceImage(
-        image_id="sha256:" + "d" * 64, manifest_digest="sha256:" + "e" * 64, platform=action.platform,
+        image_id="sha256:" + "d" * 64,
+        manifest_digest="sha256:" + "e" * 64,
+        platform=action.platform,
     )
     trace = []
     history = ()
@@ -87,17 +107,31 @@ def test_build_needs_verified_worker_and_acknowledged_intent(fault: str | None) 
             if fault == event.phase + "_ack":
                 raise OSError("synthetic acknowledgement loss")
 
-    worker = ServiceWorker(Journal(), SimpleNamespace(), owner, builder=None if fault == "unconfigured" else Builder())
-    call = ServiceWork(request_id=uuid4(), project_id=approved.project_id, canonical_root=approved.canonical_root,
-                       approval_id=approved.approval_id, reviewed_digest=action.digest)
+    worker = ServiceWorker(
+        Journal(), SimpleNamespace(), owner, builder=None if fault == "unconfigured" else Builder()
+    )
+    call = ServiceWork(
+        request_id=uuid4(),
+        project_id=approved.project_id,
+        canonical_root=approved.canonical_root,
+        approval_id=approved.approval_id,
+        reviewed_digest=action.digest,
+    )
     result = worker.execute(call, time.monotonic() + 5)
-    assert result.outcome == ("built" if fault is None else "refused" if fault in ("unconfigured", "worker_changed") else "unknown")
+    assert result.outcome == (
+        "built"
+        if fault is None
+        else "refused"
+        if fault in ("unconfigured", "worker_changed")
+        else "unknown"
+    )
     assert result.built_image == (artifact if fault is None else None)
     assert result.build_failure_stage == ("guest_worker" if fault == "build_stage" else None)
     if fault == "build_stage":
         assert history[-1] == ServiceEvent(phase="unknown", build_failure_stage="guest_worker")
     assert trace == {
-        "unconfigured": ["show"], "worker_changed": ["show", "verify"],
+        "unconfigured": ["show"],
+        "worker_changed": ["show", "verify"],
         "intent_ack": ["show", "verify", "claim", "intent"],
         "build": ["show", "verify", "claim", "intent", "build", "unknown"],
         "build_stage": ["show", "verify", "claim", "intent", "build", "unknown"],
@@ -144,7 +178,12 @@ def test_service_work_waits_for_claim_and_journal_acknowledgements(fault: str | 
             claim = uuid4()
             record = ServiceAuthorityRecord.model_validate(
                 record.model_dump()
-                | dict(state=AuthorityState.CONSUMED, claim_id=claim, claim_state="claimed", claimed_at_ms=2)
+                | dict(
+                    state=AuthorityState.CONSUMED,
+                    claim_id=claim,
+                    claim_state="claimed",
+                    claimed_at_ms=2,
+                )
             )
             if fault == "claim_ack":
                 raise RuntimeError("claim reply loss")
@@ -159,7 +198,9 @@ def test_service_work_waits_for_claim_and_journal_acknowledgements(fault: str | 
             history = append_service_event(attempt, history, event)
             if event.phase == "running":
                 launched = attempt
-            if fault == f"{event.phase}_ack" or (fault == "terminal_ack" and event.phase == "running"):
+            if fault == f"{event.phase}_ack" or (
+                fault == "terminal_ack" and event.phase == "running"
+            ):
                 raise RuntimeError("journal reply loss")
 
     class Backend:
@@ -215,8 +256,11 @@ def test_service_work_waits_for_claim_and_journal_acknowledgements(fault: str | 
 
     def submit() -> ServiceWorkResult:
         call = ServiceWork(
-            request_id=uuid4(), project_id=record.project_id, canonical_root=record.canonical_root,
-            approval_id=record.approval_id, reviewed_digest=record.manifest_digest,
+            request_id=uuid4(),
+            project_id=record.project_id,
+            canonical_root=record.canonical_root,
+            approval_id=record.approval_id,
+            reviewed_digest=record.manifest_digest,
         )
         response = queue.submit(call, time.monotonic() + 5).result(5)
         assert isinstance(response, ServiceWorkResult) and response.request_id == call.request_id
@@ -252,8 +296,13 @@ def test_service_work_waits_for_claim_and_journal_acknowledgements(fault: str | 
     stop = _stop(launched, resources)
     record = ServiceAuthorityRecord.model_validate(
         approved.model_dump()
-        | dict(proposal_id=uuid4(), approval_id=uuid4(), job_id=uuid4(), manifest=stop,
-               manifest_digest=stop.digest)
+        | dict(
+            proposal_id=uuid4(),
+            approval_id=uuid4(),
+            job_id=uuid4(),
+            manifest=stop,
+            manifest_digest=stop.digest,
+        )
     )
     history, trace = (), []
     queue = RuntimeDispatcher(
@@ -274,8 +323,11 @@ def test_default_dispatcher_does_not_enable_service_jobs() -> None:
     queue = RuntimeDispatcher(dispatch)
     target = _start()
     call = ServiceWork(
-        request_id=uuid4(), project_id=target.target.project_id, canonical_root=target.target.root,
-        approval_id=uuid4(), reviewed_digest=target.digest,
+        request_id=uuid4(),
+        project_id=target.target.project_id,
+        canonical_root=target.target.root,
+        approval_id=uuid4(),
+        reviewed_digest=target.digest,
     )
     queue.start()
     try:

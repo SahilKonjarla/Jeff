@@ -16,7 +16,13 @@ from uuid import UUID
 
 import typer
 
-from jeff.application.execution.pty_session import NativeTerminalGrant, PtyCancel, PtyInput, PtyRequest, PtyResize
+from jeff.application.execution.pty_session import (
+    NativeTerminalGrant,
+    PtyCancel,
+    PtyInput,
+    PtyRequest,
+    PtyResize,
+)
 from jeff.application.execution.pty_terminal import TerminalAttachment, TerminalEnd, TerminalOutput
 from jeff.application.runtime import ControlFault
 
@@ -103,7 +109,8 @@ def drive_terminal(
         request = PtyRequest(session_id=session.session_id, sequence=sequence, action=action)
         budget = _COMPLETION_BUDGET_MS if isinstance(action, PtyCancel) else _INPUT_BUDGET_MS
         ack: Literal["accepted", "unknown"] = attachment.submit(
-            request, deadline_ms=min(now + budget, deadline),
+            request,
+            deadline_ms=min(now + budget, deadline),
         )
         if ack != "accepted":
             return False
@@ -122,8 +129,10 @@ def drive_terminal(
                     else:
                         rows, columns = terminal.size()
                         size = (rows, columns)
-                        if resizes_remaining and size != previous_size and (
-                            2 <= rows <= 80 and 10 <= columns <= 240
+                        if (
+                            resizes_remaining
+                            and size != previous_size
+                            and (2 <= rows <= 80 and 10 <= columns <= 240)
                         ):
                             if not send(PtyResize(rows=rows, columns=columns)):
                                 return _UNKNOWN
@@ -140,10 +149,13 @@ def drive_terminal(
                                     input_remaining -= len(payload)
                                 pending.clear()
                             elif 32 <= byte <= 126 and len(pending) < min(
-                                _MAX_INPUT_FRAME - 1, input_remaining - 1,
+                                _MAX_INPUT_FRAME - 1,
+                                input_remaining - 1,
                             ):
                                 pending.append(byte)
-                event = attachment.receive(deadline_ms=min(clock() + _COMPLETION_BUDGET_MS, deadline))
+                event = attachment.receive(
+                    deadline_ms=min(clock() + _COMPLETION_BUDGET_MS, deadline)
+                )
                 if isinstance(event, TerminalEnd):
                     return event
                 if isinstance(event, TerminalOutput):
@@ -159,11 +171,15 @@ def drive_terminal(
 
 
 def register_terminal_request(
-    app: typer.Typer, exchange: Callable[[UUID, bytes], dict[str, object]], *, review: bool = False,
+    app: typer.Typer,
+    exchange: Callable[[UUID, bytes], dict[str, object]],
+    *,
+    review: bool = False,
 ) -> None:
     name = "terminal-review" if review else "terminal-start"
     help_text = (
-        "Propose, inspect, approve, or deny one scoped PTY review request." if review
+        "Propose, inspect, approve, or deny one scoped PTY review request."
+        if review
         else "Start one already-approved PTY request and print its attachment IDs."
     )
 
@@ -172,7 +188,9 @@ def register_terminal_request(
         try:
             if reviewed_request.suffix != ".json":
                 raise ValueError
-            fd = os.open(reviewed_request, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            fd = os.open(
+                reviewed_request, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+            )
             with os.fdopen(fd, "rb") as stream:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= 65536:
@@ -197,7 +215,8 @@ def register_terminal_request(
 
 
 def register_terminal_attach(
-    app: typer.Typer, attach: Callable[[UUID, UUID, UUID], TerminalAttachment],
+    app: typer.Typer,
+    attach: Callable[[UUID, UUID, UUID], TerminalAttachment],
 ) -> None:
     @app.command("terminal-attach")
     def terminal_attach(instance: UUID, job: UUID, session: UUID) -> None:
@@ -214,8 +233,10 @@ def register_terminal_attach(
             result = _UNKNOWN
         if result.outcome == "cancelled":
             typer.echo(
-                "Cancelled; owned native child exit confirmed." if native
-                else "Cancelled; owned container removal confirmed.", err=True,
+                "Cancelled; owned native child exit confirmed."
+                if native
+                else "Cancelled; owned container removal confirmed.",
+                err=True,
             )
             raise typer.Exit(130)
         if result.outcome == "exited" and result.exit_code is not None:

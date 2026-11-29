@@ -45,8 +45,17 @@ from .support_composition import composed
 @pytest.mark.parametrize(
     "mode",
     [
-        "found", "empty", "ambiguous", "unavailable", "foreign", "ports", "process-list",
-        "logs", "logs-disabled", "logs-other-service", "service-apply",
+        "found",
+        "empty",
+        "ambiguous",
+        "unavailable",
+        "foreign",
+        "ports",
+        "process-list",
+        "logs",
+        "logs-disabled",
+        "logs-other-service",
+        "service-apply",
     ],
 )
 def test_status_cli_via_authenticated_project_rpc(
@@ -103,7 +112,9 @@ def test_status_cli_via_authenticated_project_rpc(
                 assert kwargs["endpoint"] == endpoint and kwargs["root"] == project.root
                 assert (kwargs["project"], kwargs["service"]) == ("sandbox-project", "api")
                 calls.append("logs")
-                return ComposeLogsData(compose_project="sandbox-project", service="api", stdout="ready\n")
+                return ComposeLogsData(
+                    compose_project="sandbox-project", service="api", stdout="ready\n"
+                )
 
         monkeypatch.setattr(composition, "ComposeInspectionCLI", FakeCLI)
 
@@ -124,10 +135,16 @@ def test_status_cli_via_authenticated_project_rpc(
             target: Project, request_id: UUID, command: ServiceCommand, deadline: float
         ) -> ServiceCommandSuccess:
             assert target == project and deadline > time.monotonic()
-            assert command == ServiceCommand(operation="apply", approval_id=approval, digest="b" * 64)
-            return ServiceCommandSuccess(data=ServiceWorkResult(
-                request_id=request_id, outcome="running", terminal_recorded=True,
-            ))
+            assert command == ServiceCommand(
+                operation="apply", approval_id=approval, digest="b" * 64
+            )
+            return ServiceCommandSuccess(
+                data=ServiceWorkResult(
+                    request_id=request_id,
+                    outcome="running",
+                    terminal_recorded=True,
+                )
+            )
 
         if service_commands is not None:
             monkeypatch.setattr(service_commands, "execute", apply)
@@ -146,7 +163,9 @@ def test_status_cli_via_authenticated_project_rpc(
             )
         )
         layout = store.owner.store.layout
-        server = ControlServer(store.owner, store.owner.store.read_credential(), identity, store.snapshot)
+        server = ControlServer(
+            store.owner, store.owner.store.read_credential(), identity, store.snapshot
+        )
         server.dispatcher = workers
         client = RuntimeProjectClient(layout)
         monkeypatch.chdir(project.root)
@@ -157,9 +176,18 @@ def test_status_cli_via_authenticated_project_rpc(
         def invoke() -> None:
             app = create_app(lambda: client, forbidden)
             if mode == "service-apply":
-                result = CliRunner().invoke(app, [
-                    "docker", "service", "apply", str(approval), "--digest", "b" * 64, "--json",
-                ])
+                result = CliRunner().invoke(
+                    app,
+                    [
+                        "docker",
+                        "service",
+                        "apply",
+                        str(approval),
+                        "--digest",
+                        "b" * 64,
+                        "--json",
+                    ],
+                )
                 assert result.exit_code == 0, result.output
                 assert json.loads(result.stdout)["data"]["outcome"] == "running"
                 return
@@ -198,12 +226,18 @@ def test_status_cli_via_authenticated_project_rpc(
                     "service": "api",
                     "states": ["running"] if mode == "found" else [],
                     "health": ["unhealthy"] if mode == "found" else [],
-                    "published_ports": [[
-                        {
-                            "host_ip": "127.0.0.1", "host_port": 53129,
-                            "container_port": 8000, "protocol": "tcp",
-                        }
-                    ]] if mode == "found" else [],
+                    "published_ports": [
+                        [
+                            {
+                                "host_ip": "127.0.0.1",
+                                "host_port": 53129,
+                                "container_port": 8000,
+                                "protocol": "tcp",
+                            }
+                        ]
+                    ]
+                    if mode == "found"
+                    else [],
                     "ambiguous": mode == "ambiguous",
                 }
             reply = client.execute(ProjectCall(operation="docker.status", directory=project.root))

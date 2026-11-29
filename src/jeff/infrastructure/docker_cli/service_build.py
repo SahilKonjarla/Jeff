@@ -39,8 +39,13 @@ class LocalOCIBuildDriver(Protocol):
     def export_base(self, action: ServiceBuild, *, deadline: float) -> Mapping[str, bytes]: ...
 
     def build_with_oci_context(
-        self, action: ServiceBuild, context: bytes, *, name: str,
-        base: VerifiedLocalBase, deadline: float,
+        self,
+        action: ServiceBuild,
+        context: bytes,
+        *,
+        name: str,
+        base: VerifiedLocalBase,
+        deadline: float,
     ) -> BuiltServiceImage: ...
 
 
@@ -73,14 +78,21 @@ def _verify_layout(
     action: ServiceBuild, exported: Mapping[str, bytes], *, deadline: float
 ) -> VerifiedLocalBase:
     base, _ = verify_image_layout(
-        exported, platform=action.platform, expected_image_id=action.base_image_id, deadline=deadline
+        exported,
+        platform=action.platform,
+        expected_image_id=action.base_image_id,
+        deadline=deadline,
     )
     return base
 
 
 def verify_image_layout(
-    exported: Mapping[str, bytes], *, platform: str, deadline: float,
-    expected_image_id: str | None = None, prune_docker_save_blobs: bool = False,
+    exported: Mapping[str, bytes],
+    *,
+    platform: str,
+    deadline: float,
+    expected_image_id: str | None = None,
+    prune_docker_save_blobs: bool = False,
 ) -> tuple[VerifiedLocalBase, str]:
     if len(exported) > 72 or (prune_docker_save_blobs and expected_image_id is None):
         raise _invalid()
@@ -88,7 +100,8 @@ def verify_image_layout(
     if (
         any(not isinstance(data, bytes) for data in files.values())
         or sum(map(len, files.values())) > _MAX_BYTES
-        or "index.json" not in files or "oci-layout" not in files
+        or "index.json" not in files
+        or "oci-layout" not in files
         or _document(files["oci-layout"]) != {"imageLayoutVersion": "1.0.0"}
     ):
         raise _invalid()
@@ -102,8 +115,11 @@ def verify_image_layout(
         digest, size = descriptor.get("digest"), descriptor.get("size")
         kind = descriptor.get("mediaType")
         if (
-            not isinstance(digest, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None
-            or type(size) is not int or not isinstance(kind, str) or kind not in media
+            not isinstance(digest, str)
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None
+            or type(size) is not int
+            or not isinstance(kind, str)
+            or kind not in media
         ):
             raise _invalid()
         path = f"blobs/sha256/{digest[7:]}"
@@ -122,9 +138,11 @@ def verify_image_layout(
         if not isinstance(descriptor, dict):
             raise _invalid()
         for annotations in (index.get("annotations", {}), descriptor.get("annotations", {})):
-            if not isinstance(annotations, dict) or {
-                "org.opencontainers.image.ref.name", "io.containerd.image.name"
-            } & annotations.keys():
+            if (
+                not isinstance(annotations, dict)
+                or {"org.opencontainers.image.ref.name", "io.containerd.image.name"}
+                & annotations.keys()
+            ):
                 raise _invalid()
     manifest_digest, manifest_bytes = blob(manifests[0], {_MANIFEST})
     manifest = _document(manifest_bytes)
@@ -135,7 +153,8 @@ def verify_image_layout(
         manifest.get("schemaVersion") != 2
         or (expected_image_id is not None and config_digest != expected_image_id)
         or [config.get("os"), config.get("architecture")] != platform.split("/")
-        or not isinstance(layers, list) or not 1 <= len(layers) <= 64
+        or not isinstance(layers, list)
+        or not 1 <= len(layers) <= 64
     ):
         raise _invalid()
     image_config = config.get("config")
@@ -144,7 +163,8 @@ def verify_image_layout(
         not isinstance(image_config, dict)
         or image_config.get("OnBuild") not in (None, [])
         or image_config.get("Volumes") not in (None, {})
-        or not isinstance(rootfs, dict) or rootfs.get("type") != "layers"
+        or not isinstance(rootfs, dict)
+        or rootfs.get("type") != "layers"
         or not isinstance(diff_ids := rootfs.get("diff_ids"), list)
         or len(diff_ids) != len(layers)
     ):
@@ -179,10 +199,9 @@ def verify_image_layout(
         for path in extras:
             if time.monotonic() >= deadline:
                 raise DockerBackendFault("docker_timeout")
-            if (
-                re.fullmatch(r"blobs/sha256/[0-9a-f]{64}", path) is None
-                or hashlib.sha256(files[path]).hexdigest() != path.removeprefix("blobs/sha256/")
-            ):
+            if re.fullmatch(r"blobs/sha256/[0-9a-f]{64}", path) is None or hashlib.sha256(
+                files[path]
+            ).hexdigest() != path.removeprefix("blobs/sha256/"):
                 raise _invalid()
         # Stage only the graph of the verified, selected image. Never forward extras.
         files = {path: files[path] for path in sorted(used)}

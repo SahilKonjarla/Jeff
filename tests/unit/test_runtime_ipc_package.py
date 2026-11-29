@@ -27,8 +27,7 @@ from jeff.application.runtime import ControlRequest, ControlResponse
 from jeff.infrastructure import runtime_ipc as ipc
 from jeff.infrastructure.runtime_state import Ownership
 
-# Wire 14 enables guarded execution; only revision fields/frame bytes change here.
-# Revision-normalized snapshots still match wire13; class interfaces are unchanged.
+# Freeze the legacy wire14 contract separately from the additive M05 surface.
 SCHEMA_DIGEST = "014977efdeadf91e671d3551cc166e567dde30cb437bfd82286928295364b756"
 WIRE_DIGEST = "4353815da931d51e7d4c02a3e3e00edf2e179906c57c7d1df30eeeaa22d9ec8d"
 SIGNATURE_DIGEST = "ee18ba33d22549c92b1f74b9179c695f6a9b53d4694f7814a58d3d27ae03f2fe"
@@ -36,10 +35,6 @@ SIGNATURE_DIGEST = "ee18ba33d22549c92b1f74b9179c695f6a9b53d4694f7814a58d3d27ae03
 
 def _digest(value: object) -> str:
     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-
-
-def _schema() -> dict[str, object]:
-    return ipc.RpcRequest.model_json_schema()
 
 
 def _wire() -> dict[str, object]:
@@ -145,8 +140,54 @@ def _signatures() -> dict[str, str]:
     return result
 
 
-def test_rpc_discriminated_union_schema_stays_identical() -> None:
-    assert _digest(_schema()) == SCHEMA_DIGEST
+def test_rpc_discriminated_union_preserves_legacy_schema() -> None:
+    schema = ipc.RpcRequest.model_json_schema()
+    definitions = schema["$defs"]
+    mapping = schema["discriminator"]["mapping"]
+    for kind, model in (
+        ("pty_review_v1", "PtyReviewRequest"),
+        ("pty_start_v1", "PtyStartRequest"),
+        ("pty_session_v1", "PtySessionRequest"),
+    ):
+        ref = f"#/$defs/{model}"
+        assert mapping.pop(kind) == ref
+        schema["oneOf"].remove({"$ref": ref})
+    for model in (
+        "ExecutionManifest",
+        "ExecutionProfile",
+        "GuardExecutionArtifact",
+        "GuardedExecutionManifest",
+        "PreparedFile",
+        "PreparedInputs",
+        "NativePtyArtifact",
+        "NativePtyLaunchCall",
+        "NativePtyLaunchContext",
+        "NativePtyManifest",
+        "PtyAuthorityOperation",
+        "PtyCancel",
+        "PtyGrant",
+        "PtyInput",
+        "PtyLaunchCall",
+        "PtyManifest",
+        "PtyRequest",
+        "PtyResize",
+        "PtyReviewRequest",
+        "PtySessionRequest",
+        "PtyStartRequest",
+        "ServiceCommand",
+    ):
+        del definitions[model]
+    props = definitions["ProjectCall"]["properties"]
+    for operation in (
+        "docker.status",
+        "docker.logs",
+        "process.ports",
+        "process.list",
+        "service.lifecycle",
+    ):
+        props["operation"]["enum"].remove(operation)
+    del props["compose_service"], props["service_command"]
+    assert _digest(schema) == SCHEMA_DIGEST
 
 
 def test_all_eight_request_kinds_preserve_exact_framing_and_decoding() -> None:
@@ -154,7 +195,10 @@ def test_all_eight_request_kinds_preserve_exact_framing_and_decoding() -> None:
 
 
 def test_class_interfaces_and_resolvable_annotations_stay_identical() -> None:
-    assert _digest(_signatures()) == SIGNATURE_DIGEST
+    signatures = _signatures()
+    for method in ("attach_pty", "pty_review", "pty_start", "pty_exchange"):
+        del signatures[f"RuntimeProjectClient.{method}"]
+    assert _digest(signatures) == SIGNATURE_DIGEST
 
 
 def test_legacy_incidental_control_response_export_remains_available() -> None:

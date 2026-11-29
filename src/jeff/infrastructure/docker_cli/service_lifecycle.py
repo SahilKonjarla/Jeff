@@ -24,6 +24,7 @@ from jeff.domain.execution import fingerprint
 
 from .metadata import _json
 from .service_health import _no_bindings
+from .service_metadata import _id, _resource, _row
 from .transport import _DockerCLI
 
 _JOB = "org.jeff.service.start_job"
@@ -32,49 +33,24 @@ _PYTHON = "/usr/local/bin/python"
 _USER = "65534:65534"
 Query = Callable[..., bytes]
 _CONTAINER = (
-    '[{{json .Id}},{{json .Created}},{{json .Image}},{{json .State.Status}},'
+    "[{{json .Id}},{{json .Created}},{{json .Image}},{{json .State.Status}},"
     '{{json (index .Config.Labels "org.jeff.service.start_job")}},'
     '{{json (index .Config.Labels "org.jeff.service.start_manifest")}},'
-    '{{json .HostConfig.PublishAllPorts}},{{json .HostConfig.PortBindings}},'
-    '{{json .NetworkSettings.Ports}},{{json .HostConfig.NetworkMode}},'
-    '[{{range .NetworkSettings.Networks}}{{json .NetworkID}},{{end}}null],'
-    '{{json .HostConfig.Memory}},{{json .HostConfig.NanoCpus}},{{json .HostConfig.PidsLimit}},'
-    '{{json .Config.User}},{{json .HostConfig.Privileged}},{{json .HostConfig.ReadonlyRootfs}},'
-    '{{json .HostConfig.CapDrop}},{{json .HostConfig.SecurityOpt}},{{json .Mounts}},'
-    '{{json .HostConfig.MemorySwap}},{{json .HostConfig.RestartPolicy.Name}},'
-    '{{json .Path}},{{json .Args}}]'
+    "{{json .HostConfig.PublishAllPorts}},{{json .HostConfig.PortBindings}},"
+    "{{json .NetworkSettings.Ports}},{{json .HostConfig.NetworkMode}},"
+    "[{{range .NetworkSettings.Networks}}{{json .NetworkID}},{{end}}null],"
+    "{{json .HostConfig.Memory}},{{json .HostConfig.NanoCpus}},{{json .HostConfig.PidsLimit}},"
+    "{{json .Config.User}},{{json .HostConfig.Privileged}},{{json .HostConfig.ReadonlyRootfs}},"
+    "{{json .HostConfig.CapDrop}},{{json .HostConfig.SecurityOpt}},{{json .Mounts}},"
+    "{{json .HostConfig.MemorySwap}},{{json .HostConfig.RestartPolicy.Name}},"
+    "{{json .Path}},{{json .Args}}]"
 )
 _NETWORK = (
-    '[{{json .Id}},{{json .Created}},{{json .Internal}},{{json .Driver}},'
+    "[{{json .Id}},{{json .Created}},{{json .Internal}},{{json .Driver}},"
     '{{json (index .Labels "org.jeff.service.start_job")}},'
     '{{json (index .Labels "org.jeff.service.start_manifest")}},'
-    '[{{range $id, $entry := .Containers}}{{json $id}},{{end}}null]]'
+    "[{{range $id, $entry := .Containers}}{{json $id}},{{end}}null]]"
 )
-
-
-def _id(data: bytes) -> str:
-    if re.fullmatch(rb"[0-9a-f]{64}\n?", data) is None:
-        raise DockerBackendFault("docker_mutation_unconfirmed")
-    return data.strip().decode("ascii")
-
-
-def _row(data: bytes, length: int) -> list[object]:
-    try:
-        value = _json(data)
-        if isinstance(value, list) and len(value) == length:
-            return value
-    except (ValueError, RecursionError):
-        pass
-    raise DockerBackendFault("docker_ownership_unconfirmed")
-
-
-def _resource(fields: list[object], expected: str) -> ResourceIdentity:
-    if fields[0] != expected:
-        raise DockerBackendFault("docker_ownership_unconfirmed")
-    try:
-        return ResourceIdentity.model_validate({"id": expected, "created_at": fields[1]})
-    except ValueError:
-        raise DockerBackendFault("docker_ownership_unconfirmed") from None
 
 
 def _name(target: ServiceTarget) -> str:
@@ -89,11 +65,19 @@ class DockerFixtureService:
     """
 
     def __init__(
-        self, cli: _DockerCLI, target: ServiceTarget, source: bytes, *,
+        self,
+        cli: _DockerCLI,
+        target: ServiceTarget,
+        source: bytes,
+        *,
         configured_start: ServiceStart | None = None,
         pull_registry_digest: str | None = None,
     ) -> None:
-        if target.project != "sandbox-project" or target.service != "api" or not 0 < len(source) <= 8192:
+        if (
+            target.project != "sandbox-project"
+            or target.service != "api"
+            or not 0 < len(source) <= 8192
+        ):
             raise DockerBackendFault("docker_unsafe_configuration")
         try:
             self._source = source.decode("utf-8", "strict")
@@ -105,8 +89,11 @@ class DockerFixtureService:
         self._configured_start = configured_start
         self._pull_registry_digest = pull_registry_digest
         self.configuration_digest = fingerprint(
-            {"fixture": "m05_api_v1", "source_sha256": hashlib.sha256(source).hexdigest(),
-             "docker_cli": cli.identity.model_dump(mode="json")}
+            {
+                "fixture": "m05_api_v1",
+                "source_sha256": hashlib.sha256(source).hexdigest(),
+                "docker_cli": cli.identity.model_dump(mode="json"),
+            }
         )
 
         if configured_start is not None and (
@@ -138,30 +125,49 @@ class DockerFixtureService:
             self._configured_start is not None and start != self._configured_start
         ):
             raise DockerBackendFault("docker_target_mismatch")
-        image = _row(query(
-            "image", "inspect", "--format",
-            '[{{json .Id}},{{json .Os}},{{json .Architecture}},'
-            '{{json (index .Config "Volumes")}}]',
-            "--", start.image_id,
-        ), 4)
+        image = _row(
+            query(
+                "image",
+                "inspect",
+                "--format",
+                "[{{json .Id}},{{json .Os}},{{json .Architecture}},"
+                '{{json (index .Config "Volumes")}}]',
+                "--",
+                start.image_id,
+            ),
+            4,
+        )
         if image[:3] != [start.image_id, *start.platform.split("/")] or image[3] not in (None, {}):
             raise DockerBackendFault("docker_target_mismatch")
         if check_names:
             name = _name(start.target)
-            if any(query(*args).strip() for args in (
-                ("network", "ls", "--quiet", "--filter", f"name=^{name}$"),
-                ("container", "ls", "--all", "--quiet", "--filter", f"name=^/{name}$"),
-                ("container", "ls", "--all", "--quiet", "--filter",
-                 f"label=com.docker.compose.project={start.target.project}"),
-            )):
+            if any(
+                query(*args).strip()
+                for args in (
+                    ("network", "ls", "--quiet", "--filter", f"name=^{name}$"),
+                    ("container", "ls", "--all", "--quiet", "--filter", f"name=^/{name}$"),
+                    (
+                        "container",
+                        "ls",
+                        "--all",
+                        "--quiet",
+                        "--filter",
+                        f"label=com.docker.compose.project={start.target.project}",
+                    ),
+                )
+            ):
                 raise DockerBackendFault("docker_ownership_unconfirmed")
 
-    def _verify_pull(self, action: ServiceImagePull, *, declared_registry_digest: str | None) -> None:
+    def _verify_pull(
+        self, action: ServiceImagePull, *, declared_registry_digest: str | None
+    ) -> None:
         start = self._configured_start
         if (
-            start is None or action.target != start.target
+            start is None
+            or action.target != start.target
             or action.registry_digest != declared_registry_digest
-            or action.image_id != start.image_id or action.platform != start.platform
+            or action.image_id != start.image_id
+            or action.platform != start.platform
             or action.configuration_digest != start.configuration_digest
         ):
             raise DockerBackendFault("docker_target_mismatch")
@@ -171,13 +177,19 @@ class DockerFixtureService:
         if not isinstance(action, ServiceImagePull) or self._pull_registry_digest is None:
             raise DockerBackendFault("docker_authority_required")
         return self.acquire_image(
-            action, reviewed_digest=attempt.reviewed_digest,
-            declared_registry_digest=self._pull_registry_digest, deadline=deadline,
+            action,
+            reviewed_digest=attempt.reviewed_digest,
+            declared_registry_digest=self._pull_registry_digest,
+            deadline=deadline,
         )
 
     def acquire_image(
-        self, action: ServiceImagePull, *, reviewed_digest: str,
-        declared_registry_digest: str, deadline: float,
+        self,
+        action: ServiceImagePull,
+        *,
+        reviewed_digest: str,
+        declared_registry_digest: str,
+        deadline: float,
     ) -> Literal["acquired", "unknown"]:
         """Adapter only: caller must first consume fresh authority and record intent."""
         if action.digest != reviewed_digest:
@@ -187,17 +199,28 @@ class DockerFixtureService:
         try:
             # Reconstruct argv from validated model fields, not from shell text.
             query("image", "pull", "--platform", action.platform, "--", action.reference)
-            metadata = _row(query(
-                "image", "inspect", "--format",
-                '[{{json .Id}},{{json .Os}},{{json .Architecture}},'
-                '{{json (index .Config "Volumes")}},{{json .RepoDigests}}]',
-                "--", action.reference,
-            ), 5)
+            metadata = _row(
+                query(
+                    "image",
+                    "inspect",
+                    "--format",
+                    "[{{json .Id}},{{json .Os}},{{json .Architecture}},"
+                    '{{json (index .Config "Volumes")}},{{json .RepoDigests}}]',
+                    "--",
+                    action.reference,
+                ),
+                5,
+            )
         except DockerBackendFault:
             return "unknown"
-        accepted_refs = {f"{repo}@{action.registry_digest}" for repo in (
-            action.repository, "library/python", "python",
-        )}
+        accepted_refs = {
+            f"{repo}@{action.registry_digest}"
+            for repo in (
+                action.repository,
+                "library/python",
+                "python",
+            )
+        }
         refs = metadata[4]
         if (
             metadata[:3] != [action.image_id, *action.platform.split("/")]
@@ -225,7 +248,9 @@ class DockerFixtureService:
         return manifest.digest
 
     @staticmethod
-    def _action(attempt: ServiceAttempt, kind: type[ServiceStart] | type[ServiceStop] | type[ServiceRestart]) -> ServiceAction:
+    def _action(
+        attempt: ServiceAttempt, kind: type[ServiceStart] | type[ServiceStop] | type[ServiceRestart]
+    ) -> ServiceAction:
         if not isinstance(attempt.manifest, kind) or not attempt.matches_review():
             raise DockerBackendFault("docker_authority_required")
         return attempt.manifest
@@ -239,20 +264,48 @@ class DockerFixtureService:
         nid = _id(query("network", "create", "--driver", "bridge", "--internal", *labels, name))
         network = self._network(query, nid, attempt.job_id, start.digest, (None,))
         whole, fractional = divmod(start.nano_cpus, 1_000_000_000)
-        cid = _id(query(
-            "container", "create", "--pull=never", "--name", name, *labels,
-            "--label", f"com.docker.compose.project={start.target.project}",
-            "--label", f"com.docker.compose.service={start.target.service}",
-            "--label", f"com.docker.compose.project.working_dir={start.target.root}",
-            "--label", f"com.docker.compose.project.config_files={start.target.root / 'compose.yaml'}",
-            "--label", "com.docker.compose.oneoff=False",
-            "--network", nid, "--user", _USER, "--read-only", "--cap-drop=ALL",
-            "--security-opt=no-new-privileges=true", "--restart=no", "--no-healthcheck",
-            "--memory", str(start.memory_bytes), "--memory-swap", str(start.memory_bytes),
-            "--cpus", f"{whole}.{fractional:09d}",
-            "--pids-limit", str(start.pids_limit), "--entrypoint", _PYTHON, "--", start.image_id,
-            *self._argv(),
-        ))
+        cid = _id(
+            query(
+                "container",
+                "create",
+                "--pull=never",
+                "--name",
+                name,
+                *labels,
+                "--label",
+                f"com.docker.compose.project={start.target.project}",
+                "--label",
+                f"com.docker.compose.service={start.target.service}",
+                "--label",
+                f"com.docker.compose.project.working_dir={start.target.root}",
+                "--label",
+                f"com.docker.compose.project.config_files={start.target.root / 'compose.yaml'}",
+                "--label",
+                "com.docker.compose.oneoff=False",
+                "--network",
+                nid,
+                "--user",
+                _USER,
+                "--read-only",
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges=true",
+                "--restart=no",
+                "--no-healthcheck",
+                "--memory",
+                str(start.memory_bytes),
+                "--memory-swap",
+                str(start.memory_bytes),
+                "--cpus",
+                f"{whole}.{fractional:09d}",
+                "--pids-limit",
+                str(start.pids_limit),
+                "--entrypoint",
+                _PYTHON,
+                "--",
+                start.image_id,
+                *self._argv(),
+            )
+        )
         observed = _row(query("container", "inspect", "--format", _CONTAINER, "--", cid), 24)
         resources = ServiceResources(container=_resource(observed, cid), network=network)
         self._verify_resources(query, start, resources, "created", job=attempt.job_id, row=observed)
@@ -317,7 +370,9 @@ class DockerFixtureService:
         except DockerBackendFault:
             return "unknown"
         try:
-            network = self._network(query, nid, stop.start_job_id, stop.start_manifest_digest, (None,))
+            network = self._network(
+                query, nid, stop.start_job_id, stop.start_manifest_digest, (None,)
+            )
             if network != resources.network:
                 return "container_removed"
             query("network", "rm", "--", nid)
@@ -337,8 +392,14 @@ class DockerFixtureService:
         return _resource(row, nid)
 
     def _verify_resources(
-        self, query: Query, action: ServiceAction, resources: ServiceResources, state: str,
-        *, job: UUID | None = None, row: list[object] | None = None,
+        self,
+        query: Query,
+        action: ServiceAction,
+        resources: ServiceResources,
+        state: str,
+        *,
+        job: UUID | None = None,
+        row: list[object] | None = None,
     ) -> None:
         cid, nid = resources.container.id, resources.network.id
         if not all(re.fullmatch(r"[a-f0-9]{64}", value) for value in (cid, nid)):
@@ -353,16 +414,25 @@ class DockerFixtureService:
             row = _row(query("container", "inspect", "--format", _CONTAINER, "--", cid), 24)
         membership = row[10]
         allowed_membership = (
-            ([nid, None], [None, None], ["", None], [None]) if state != "running" else ([nid, None],)
+            ([nid, None], [None, None], ["", None], [None])
+            if state != "running"
+            else ([nid, None],)
         )
         if (
             _resource(row, cid) != resources.container
             or row[3:6] != [state, str(job), digest]
-            or row[6] is not False or row[7] not in (None, {}) or not _no_bindings(row[8])
-            or row[9] != nid or membership not in allowed_membership
-            or row[14] != _USER or row[15] is not False or row[16] is not True
-            or row[17] != ["ALL"] or row[18] != ["no-new-privileges=true"]
-            or row[19] not in (None, []) or row[21] not in ("", "no")
+            or row[6] is not False
+            or row[7] not in (None, {})
+            or not _no_bindings(row[8])
+            or row[9] != nid
+            or membership not in allowed_membership
+            or row[14] != _USER
+            or row[15] is not False
+            or row[16] is not True
+            or row[17] != ["ALL"]
+            or row[18] != ["no-new-privileges=true"]
+            or row[19] not in (None, [])
+            or row[21] not in ("", "no")
         ):
             raise DockerBackendFault("docker_ownership_unconfirmed")
         policy = action.original if isinstance(action, ServiceRestart) else action

@@ -25,10 +25,28 @@ from jeff.domain.execution import AuthorityState, fingerprint, public_text
 
 Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 ImageID = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
-Phase = Literal["intent", "created", "running", "stopped", "removed", "container_removed", "acquired", "built", "unknown"]
+Phase = Literal[
+    "intent",
+    "created",
+    "running",
+    "stopped",
+    "removed",
+    "container_removed",
+    "acquired",
+    "built",
+    "unknown",
+]
 BuildFailureStage = Literal[
-    "base_export", "base_verify", "vm_stage", "vm_boot", "guest_setup", "guest_worker",
-    "guest_build", "guest_export", "output_verify", "archive_retain",
+    "base_export",
+    "base_verify",
+    "vm_stage",
+    "vm_boot",
+    "guest_setup",
+    "guest_worker",
+    "guest_build",
+    "guest_export",
+    "output_verify",
+    "archive_retain",
 ]
 
 
@@ -165,7 +183,10 @@ class ServiceRestart(_ExistingService):
 
     @model_validator(mode="after")
     def original_review(self) -> Self:
-        if self.original.target != self.target or self.original.digest != self.start_manifest_digest:
+        if (
+            self.original.target != self.target
+            or self.original.digest != self.start_manifest_digest
+        ):
             raise ValueError("Restart requires the original reviewed start manifest.")
         return self
 
@@ -178,8 +199,10 @@ class ServiceRemove(_ExistingService):
     @property
     def stop(self) -> ServiceStop:
         return ServiceStop(
-            target=self.target, start_job_id=self.start_job_id,
-            start_manifest_digest=self.start_manifest_digest, resources=self.resources,
+            target=self.target,
+            start_job_id=self.start_job_id,
+            start_manifest_digest=self.start_manifest_digest,
+            resources=self.resources,
         )
 
 
@@ -308,7 +331,8 @@ class ServiceAttempt(_Fact):
     @property
     def relay_job_id(self) -> UUID:
         return (
-            self.job_id if isinstance(self.manifest, (ServiceStart, ServiceImagePull, ServiceBuild))
+            self.job_id
+            if isinstance(self.manifest, (ServiceStart, ServiceImagePull, ServiceBuild))
             else self.manifest.start_job_id
         )
 
@@ -317,7 +341,9 @@ class ServiceEvent(_Fact):
     phase: Phase
     resources: ServiceResources | None = None
     built_image: BuiltServiceImage | None = Field(default=None, exclude_if=lambda v: v is None)
-    build_failure_stage: BuildFailureStage | None = Field(default=None, exclude_if=lambda v: v is None)
+    build_failure_stage: BuildFailureStage | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 def append_service_event(
@@ -328,20 +354,30 @@ def append_service_event(
         raise ValueError("Service attempt does not match its review or is already complete.")
     previous: Phase | None = None
     manifest = attempt.manifest
-    resources = None if isinstance(manifest, (ServiceStart, ServiceImagePull, ServiceBuild)) else manifest.resources
+    resources = (
+        None
+        if isinstance(manifest, (ServiceStart, ServiceImagePull, ServiceBuild))
+        else manifest.resources
+    )
     for observation in (*history, event):
         phase = observation.phase
         if previous is None:
             allowed: tuple[Phase, ...] = ("intent",)
         elif previous == "intent":
             next_phase: Phase = (
-                "created" if isinstance(manifest, ServiceStart)
-                else "running" if isinstance(manifest, ServiceRestart)
-                else "acquired" if isinstance(manifest, ServiceImagePull)
-                else "built" if isinstance(manifest, ServiceBuild) else "stopped"
+                "created"
+                if isinstance(manifest, ServiceStart)
+                else "running"
+                if isinstance(manifest, ServiceRestart)
+                else "acquired"
+                if isinstance(manifest, ServiceImagePull)
+                else "built"
+                if isinstance(manifest, ServiceBuild)
+                else "stopped"
             )
             allowed = (
-                ("removed", "container_removed", "unknown") if isinstance(manifest, ServiceRemove)
+                ("removed", "container_removed", "unknown")
+                if isinstance(manifest, ServiceRemove)
                 else (next_phase, "unknown")
             )
         elif previous == "created" and isinstance(manifest, ServiceStart):
@@ -356,12 +392,15 @@ def append_service_event(
             raise ValueError("Only an uncertain build may record a build failure stage.")
         if phase == "built":
             if (
-                not isinstance(manifest, ServiceBuild) or observation.built_image is None
+                not isinstance(manifest, ServiceBuild)
+                or observation.built_image is None
                 or observation.built_image.platform != manifest.platform
                 or observation.built_image.manifest_digest is None
                 or observation.built_image.image_id == manifest.base_image_id
             ):
-                raise ValueError("Build completion requires a verified output manifest and image identity.")
+                raise ValueError(
+                    "Build completion requires a verified output manifest and image identity."
+                )
         elif observation.built_image is not None:
             raise ValueError("Only build completion may assert an output image.")
         if phase == "created":

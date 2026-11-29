@@ -60,7 +60,10 @@ class CapturedPtyBootstrapIO:
     """
 
     def __init__(
-        self, capture: InteractiveCapture, *, clock_ms: Callable[[], int],
+        self,
+        capture: InteractiveCapture,
+        *,
+        clock_ms: Callable[[], int],
         require_verified: Callable[[InteractiveCapture, int], None],
     ) -> None:
         control, workload, guard = capture.stdin, capture.stdout, capture.stderr
@@ -81,7 +84,8 @@ class CapturedPtyBootstrapIO:
     def _snapshot(self) -> tuple[_Pipe, _Pipe, _Pipe]:
         capture = self._capture
         if (
-            capture.stdin is not self._control or capture.stdout is not self._workload
+            capture.stdin is not self._control
+            or capture.stdout is not self._workload
             or capture.stderr is not self._guard
         ):
             raise PtyFrameFault("Interactive attachment stream changed.")
@@ -90,13 +94,20 @@ class CapturedPtyBootstrapIO:
             _pipe(self._workload, mode=os.O_RDONLY),
             _pipe(self._guard, mode=os.O_RDONLY),
         )
-        if len({pipe.fd for pipe in pipes}) != 3 or len({(pipe.dev, pipe.inode) for pipe in pipes}) != 3:
+        if (
+            len({pipe.fd for pipe in pipes}) != 3
+            or len({(pipe.dev, pipe.inode) for pipe in pipes}) != 3
+        ):
             raise PtyFrameFault("Interactive attachment streams are not disjoint.")
         return pipes
 
     def _remaining(self, deadline_ms: int) -> float:
         now = self._clock_ms()
-        if type(now) is not int or type(deadline_ms) is not int or not max(0, self._last_ms) <= now < deadline_ms:
+        if (
+            type(now) is not int
+            or type(deadline_ms) is not int
+            or not max(0, self._last_ms) <= now < deadline_ms
+        ):
             raise PtyFrameFault("Interactive attachment deadline elapsed or clock regressed.")
         self._last_ms = now
         return (deadline_ms - now) / 1000
@@ -129,14 +140,18 @@ class CapturedPtyBootstrapIO:
             return data
         except Exception:
             self._sealed = True
-            raise PtyFrameFault("Interactive guard challenge is unconfirmed; do not replay.") from None
+            raise PtyFrameFault(
+                "Interactive guard challenge is unconfirmed; do not replay."
+            ) from None
 
     def write(self, data: bytes, *, deadline_ms: int) -> int:
         self._require_worker()
         self._sealed = True  # No later writes even if delivery is uncertain.
         try:
             if (
-                self._challenge_left or type(data) is not bytes or len(data) != _HANDOFF.size
+                self._challenge_left
+                or type(data) is not bytes
+                or len(data) != _HANDOFF.size
                 or not data.startswith(_HANDOFF_MAGIC)
             ):
                 raise PtyFrameFault("Invalid private handoff frame.")
@@ -150,4 +165,6 @@ class CapturedPtyBootstrapIO:
                 raise PtyFrameFault("Interactive handoff write was partial.")
             return written
         except Exception:
-            raise PtyFrameFault("Interactive handoff write is unconfirmed; do not replay.") from None
+            raise PtyFrameFault(
+                "Interactive handoff write is unconfirmed; do not replay."
+            ) from None

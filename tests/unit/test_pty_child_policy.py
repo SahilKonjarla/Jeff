@@ -15,8 +15,12 @@ _KILL = 0x80000000
 
 def _evaluate(policy: bytes, syscall: int, arch: int, fd: int = 0, request: int = 0) -> int:
     words = {
-        0: syscall, 4: arch, 16: fd & 0xFFFFFFFF, 20: fd >> 32,
-        24: request & 0xFFFFFFFF, 28: request >> 32,
+        0: syscall,
+        4: arch,
+        16: fd & 0xFFFFFFFF,
+        20: fd >> 32,
+        24: request & 0xFFFFFFFF,
+        28: request >> 32,
     }
     instructions = tuple(struct.iter_unpack("<HBBI", policy))
     pc, acc = 0, 0

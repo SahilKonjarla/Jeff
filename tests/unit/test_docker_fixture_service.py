@@ -17,7 +17,16 @@ from test_compose_lifecycle import _attempt, _resources, _start, _stop
 @pytest.mark.parametrize(
     ("fault", "mutations"),
     [
-        (None, ["network.create", "container.create", "container.start", "container.restart", "container.stop"]),
+        (
+            None,
+            [
+                "network.create",
+                "container.create",
+                "container.start",
+                "container.restart",
+                "container.stop",
+            ],
+        ),
         ("restart_drift", ["network.create", "container.create", "container.start"]),
         ("digest", []),
         ("collision", []),
@@ -29,7 +38,10 @@ from test_compose_lifecycle import _attempt, _resources, _start, _stop
         ("start_drift", ["network.create", "container.create"]),
         ("stop_drift", ["network.create", "container.create", "container.start"]),
         *[
-            (fault, ["network.create", "container.create", "container.start", "container.stop", *tail])
+            (
+                fault,
+                ["network.create", "container.create", "container.start", "container.stop", *tail],
+            )
             for fault, tail in (
                 ("remove_success", ["container.rm", "network.rm"]),
                 ("remove_drift", []),
@@ -124,7 +136,12 @@ def test_fixture_actions_verify_exact_target_and_never_retry(
         elif args[:2] == ("network", "inspect"):
             assert args[-2:] == ("--", network.id)
             value = [
-                network.id, network.created_at, True, "bridge", str(attempt.job_id), start.digest,
+                network.id,
+                network.created_at,
+                True,
+                "bridge",
+                str(attempt.job_id),
+                start.digest,
                 [container.id, None]
                 if state == "running" or fault == "remove_network_in_use" and "container.rm" in seen
                 else [None],
@@ -132,13 +149,30 @@ def test_fixture_actions_verify_exact_target_and_never_retry(
         else:
             assert args[:2] == ("container", "inspect") and args[-2:] == ("--", container.id)
             value = [
-                container.id, network.created_at if drift else container.created_at,
-                start.image_id, state, str(attempt.job_id), start.digest,
-                False, {}, {}, network.id, [network.id, None],
+                container.id,
+                network.created_at if drift else container.created_at,
+                start.image_id,
+                state,
+                str(attempt.job_id),
+                start.digest,
+                False,
+                {},
+                {},
+                network.id,
+                [network.id, None],
                 0 if fault == "created_policy" else start.memory_bytes,
-                start.nano_cpus, start.pids_limit, "65534:65534", False, True,
-                ["ALL"], ["no-new-privileges=true"], [], start.memory_bytes, "no",
-                "/usr/local/bin/python", expected_argv,
+                start.nano_cpus,
+                start.pids_limit,
+                "65534:65534",
+                False,
+                True,
+                ["ALL"],
+                ["no-new-privileges=true"],
+                [],
+                start.memory_bytes,
+                "no",
+                "/usr/local/bin/python",
+                expected_argv,
             ]
         return json.dumps(value).encode()
 

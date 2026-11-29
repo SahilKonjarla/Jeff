@@ -36,7 +36,10 @@ def test_private_service_composition_has_no_runtime_side_effects(
     home_parent.mkdir(mode=0o700)
     homes: list[Path] = []
     settings = ServiceLifecycleSettings(
-        start=start, binary=binary, config=Path("/fixture/config"), home=home_parent,
+        start=start,
+        binary=binary,
+        config=Path("/fixture/config"),
+        home=home_parent,
         fixture_source=source if mode != "source_mismatch" else "print('changed')\n",
     )
     raw: dict[str, object] = {"schema_version": 4, "history": {"retention_days": 30}}
@@ -45,10 +48,14 @@ def test_private_service_composition_has_no_runtime_side_effects(
     parsed = parse_settings(json.dumps(raw).encode())
     assert isinstance(parsed, GuardedRuntimeSettings) and parsed.backend is None
     assert parsed.service_lifecycle == (None if mode == "off" else settings)
-    assert isinstance(parse_settings(b'{"schema_version":2,"history":{"retention_days":30}}'), RuntimeSettings)
+    assert isinstance(
+        parse_settings(b'{"schema_version":2,"history":{"retention_days":30}}'), RuntimeSettings
+    )
 
     class PinnedProbe:
-        identity = binary.model_copy(update={"sha256": "b" * 64}) if mode == "binary_mismatch" else binary
+        identity = (
+            binary.model_copy(update={"sha256": "b" * 64}) if mode == "binary_mismatch" else binary
+        )
 
         def __init__(self, path: Path, config: Path, home: Path, *, deadline: float) -> None:
             assert mode != "off"
@@ -66,9 +73,13 @@ def test_private_service_composition_has_no_runtime_side_effects(
     end = time.monotonic() + 5
     if mode in ("binary_mismatch", "source_mismatch"):
         with pytest.raises(DockerBackendFault, match="docker_unsafe_configuration"):
-            composition.compose_service_lifecycle(parsed.service_lifecycle, journal, owner, deadline=end)
+            composition.compose_service_lifecycle(
+                parsed.service_lifecycle, journal, owner, deadline=end
+            )
         return
-    result = composition.compose_service_lifecycle(parsed.service_lifecycle, journal, owner, deadline=end)
+    result = composition.compose_service_lifecycle(
+        parsed.service_lifecycle, journal, owner, deadline=end
+    )
     if mode == "off":
         assert result is None
         return

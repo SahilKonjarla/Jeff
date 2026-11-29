@@ -9,14 +9,26 @@ from uuid import uuid4
 import pytest
 
 from jeff.application.execution import ReviewFault
-from jeff.application.execution.pty_authority import PtyAuthorityOperation, PtyContainerBirth, PtyManifest
+from jeff.application.execution.pty_authority import (
+    PtyAuthorityOperation,
+    PtyContainerBirth,
+    PtyManifest,
+)
 from jeff.application.execution.pty_frames import PtyFrameFault
 from jeff.application.execution.pty_session import PtySession
 from jeff.application.storage import StorageFault
 from jeff.infrastructure.postgres_execution import find_authority, find_service_authority
-from jeff.infrastructure.postgres_pty_authority import pty_authority, record_control, record_launch_intent, record_native_control
+from jeff.infrastructure.postgres_pty_authority import (
+    pty_authority,
+    record_control,
+    record_launch_intent,
+    record_native_control,
+)
 from jeff.infrastructure.postgres_storage import PostgresStorage
-from jeff.infrastructure.runtime_execution.pty_admission import OneShotPtyAdmission, PtyHandoffIssuer
+from jeff.infrastructure.runtime_execution.pty_admission import (
+    OneShotPtyAdmission,
+    PtyHandoffIssuer,
+)
 from jeff.infrastructure.runtime_execution.pty_guest_io import admit_guest_session
 
 from test_native_pty import _manifest as _native_manifest
@@ -24,16 +36,22 @@ from test_postgres_service_lifecycle import _Database
 from test_pty_session import _pending
 
 
-@pytest.mark.parametrize("fault", [None, "claim_ack", "intent_ack", "expired", "job_changed", "stop_ack", "exit"])
+@pytest.mark.parametrize(
+    "fault", [None, "claim_ack", "intent_ack", "expired", "job_changed", "stop_ack", "exit"]
+)
 def test_interactive_handoff_requires_the_first_acknowledged_commit(
-    monkeypatch: pytest.MonkeyPatch, fault: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str | None,
 ) -> None:
     db = _Database()
     owner, project = uuid4(), uuid4()
     pending = _pending()
     manifest = PtyManifest(
-        kind="interactive_pty_v1", project_id=project, canonical_root=Path("/fixture"),
-        session_id=pending.session_id, grant=pending.grant,
+        kind="interactive_pty_v1",
+        project_id=project,
+        canonical_root=Path("/fixture"),
+        session_id=pending.session_id,
+        grant=pending.grant,
     )
     lose_commit = False
 
@@ -52,21 +70,34 @@ def test_interactive_handoff_requires_the_first_acknowledged_commit(
     deadline = time.monotonic() + 5
 
     def operation(name, *, approval=None, action=None, digest=None):
-        return PtyAuthorityOperation.model_validate(dict(
-            operation=name, request_id=uuid4(), project_id=project,
-            canonical_root=manifest.canonical_root, owner_instance_id=owner,
-            manifest=action, approval_id=approval, current_manifest_digest=digest,
-        ))
+        return PtyAuthorityOperation.model_validate(
+            dict(
+                operation=name,
+                request_id=uuid4(),
+                project_id=project,
+                canonical_root=manifest.canonical_root,
+                owner_instance_id=owner,
+                manifest=action,
+                approval_id=approval,
+                current_manifest_digest=digest,
+            )
+        )
 
-    proposed = pty_authority(store, operation("propose", action=manifest, digest=manifest.digest), deadline=deadline)
+    proposed = pty_authority(
+        store, operation("propose", action=manifest, digest=manifest.digest), deadline=deadline
+    )
     approval = proposed.record.approval_id
     assert proposed.launch_claim is None
     for finder in (find_authority, find_service_authority):
         with pytest.raises(ReviewFault, match="execution_not_found"):
             finder(db, approval)
     with pytest.raises(ReviewFault, match="execution_target_mismatch"):
-        pty_authority(store, operation("approve", approval=approval, digest="0" * 64), deadline=deadline)
-    pty_authority(store, operation("approve", approval=approval, digest=manifest.digest), deadline=deadline)
+        pty_authority(
+            store, operation("approve", approval=approval, digest="0" * 64), deadline=deadline
+        )
+    pty_authority(
+        store, operation("approve", approval=approval, digest=manifest.digest), deadline=deadline
+    )
     claim = operation("claim", approval=approval, digest=manifest.digest)
     if fault == "claim_ack":
         lose_commit = True
@@ -105,30 +136,43 @@ def test_interactive_handoff_requires_the_first_acknowledged_commit(
         with pytest.raises(PtyFrameFault, match="already used"):
             issuer.issue(challenge, key=key)
         session = PtySession(
-            session_id=manifest.session_id, owner_instance_id=owner,
-            job_id=fresh.record.job_id, grant=manifest.grant,
+            session_id=manifest.session_id,
+            owner_instance_id=owner,
+            job_id=fresh.record.job_id,
+            grant=manifest.grant,
         )
         for tampered, wrong_key in (
             (message, b"y" * 32),
-            (message.model_copy(update={"payload": message.payload.model_copy(
-                update={"claim_id": uuid4()}
-            )}), key),
+            (
+                message.model_copy(
+                    update={"payload": message.payload.model_copy(update={"claim_id": uuid4()})}
+                ),
+                key,
+            ),
         ):
             with pytest.raises(PtyFrameFault, match="authenticator"):
                 OneShotPtyAdmission.authenticate(
-                    issuer.review, expected_claim_id=fresh.launch_claim, guest_challenge=challenge,
-                    message=tampered, key=wrong_key,
+                    issuer.review,
+                    expected_claim_id=fresh.launch_claim,
+                    guest_challenge=challenge,
+                    message=tampered,
+                    key=wrong_key,
                 )
         verifier = OneShotPtyAdmission.authenticate(
-            issuer.review, expected_claim_id=fresh.launch_claim, guest_challenge=challenge,
-            message=message, key=key,
+            issuer.review,
+            expected_claim_id=fresh.launch_claim,
+            guest_challenge=challenge,
+            message=message,
+            key=key,
         )
         assert admit_guest_session(session, verifier, now_ms=100).stage == "active"
         with pytest.raises(PtyFrameFault, match="already consumed"):
             admit_guest_session(session, verifier, now_ms=100)
         if fault in (None, "stop_ack", "exit"):
             birth = PtyContainerBirth(
-                engine_id="fixture-engine", container_id="a" * 64, created_at="2026-01-01T00:00:00Z",
+                engine_id="fixture-engine",
+                container_id="a" * 64,
+                created_at="2026-01-01T00:00:00Z",
             )
             with pytest.raises(ReviewFault, match="execution_conflict"):
                 record_control(store, fresh, birth, "intent", deadline=deadline)
@@ -157,9 +201,13 @@ def test_interactive_handoff_requires_the_first_acknowledged_commit(
     replay = pty_authority(store, claim, deadline=deadline)
     assert replay.record.claim_state == ("finished" if fault in (None, "exit") else "claimed")
     assert replay.launch_claim is None
-    assert replay.record.launch_intent_recorded is (True if fault in (None, "intent_ack", "stop_ack", "exit") else None)
+    assert replay.record.launch_intent_recorded is (
+        True if fault in (None, "intent_ack", "stop_ack", "exit") else None
+    )
     assert replay.record.exit_phase == ("exited" if fault == "exit" else None)
-    assert replay.record.stop_phase == ("cancelled" if fault is None else "intent" if fault == "stop_ack" else None)
+    assert replay.record.stop_phase == (
+        "cancelled" if fault is None else "intent" if fault == "stop_ack" else None
+    )
     with pytest.raises(ReviewFault, match="execution_conflict"):
         record_launch_intent(store, replay, deadline=deadline)
     with pytest.raises(PtyFrameFault, match="acknowledged fresh claim"):
@@ -177,10 +225,20 @@ def test_native_journal_commits_exact_child_without_docker_handoff(monkeypatch, 
     deadline = time.monotonic() + 5
 
     def call(op, **fields):
-        return pty_authority(store, PtyAuthorityOperation.model_validate(dict(
-            operation=op, request_id=uuid4(), project_id=manifest.project_id,
-            canonical_root=manifest.canonical_root, owner_instance_id=owner, **fields,
-        )), deadline=deadline)
+        return pty_authority(
+            store,
+            PtyAuthorityOperation.model_validate(
+                dict(
+                    operation=op,
+                    request_id=uuid4(),
+                    project_id=manifest.project_id,
+                    canonical_root=manifest.canonical_root,
+                    owner_instance_id=owner,
+                    **fields,
+                )
+            ),
+            deadline=deadline,
+        )
 
     proposed = call("propose", manifest=manifest, current_manifest_digest=manifest.digest)
     approval = proposed.record.approval_id

@@ -30,7 +30,8 @@ def test_stop_and_remove_original_only_after_durable_intent(fault, tail):
     def inspect():
         calls.append("inspect")
         return {
-            "Id": cid, "Created": "foreign-birth" if fault == "foreign" else created,
+            "Id": cid,
+            "Created": "foreign-birth" if fault == "foreign" else created,
             "Config": {"Labels": labels},
             "State": {"Running": running, "Status": "running" if running else "exited"},
         }
@@ -69,9 +70,14 @@ def test_stop_and_remove_original_only_after_durable_intent(fault, tail):
             return fault != "not_absent"
 
     confirmed = _stop_remove_exact_pty(
-        Backend(), endpoint=endpoint, container_id=cid, deadline=10,
-        inspect_owned=inspect_owned, check_engine=check_engine,
-        record_stop_intent=journal_intent, record_cancelled=journal_confirmation,
+        Backend(),
+        endpoint=endpoint,
+        container_id=cid,
+        deadline=10,
+        inspect_owned=inspect_owned,
+        check_engine=check_engine,
+        record_stop_intent=journal_intent,
+        record_cancelled=journal_confirmation,
     )
     assert confirmed is (fault is None)
     checked = ["engine", "inspect", "engine"]

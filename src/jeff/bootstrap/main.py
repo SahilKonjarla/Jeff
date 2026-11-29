@@ -18,7 +18,9 @@ from jeff.interfaces.cli import create_app
 
 def _attach_terminal(instance: UUID, job: UUID, session: UUID) -> TerminalAttachment:
     client = _runtime.RuntimeProjectClient(_runtime._selected_layout)
-    return client.attach_pty(instance, job, session, deadline_ms=time.monotonic_ns() // 1_000_000 + 1500)
+    return client.attach_pty(
+        instance, job, session, deadline_ms=time.monotonic_ns() // 1_000_000 + 1500
+    )
 
 
 def _start_terminal(instance: UUID, payload: bytes) -> dict[str, object]:
@@ -31,7 +33,10 @@ def _start_terminal(instance: UUID, payload: bytes) -> dict[str, object]:
     call = TypeAdapter(PtyLaunchCall | NativePtyLaunchCall).validate_json(payload)
     deadline = time.monotonic() + 15
     client = _runtime.RuntimeProjectClient(_runtime._selected_layout)
-    result = client.pty_start(PtyStartRequest(expected_instance_id=instance, remaining_ms=15000, call=call), deadline=deadline)
+    result = client.pty_start(
+        PtyStartRequest(expected_instance_id=instance, remaining_ms=15000, call=call),
+        deadline=deadline,
+    )
     return result.model_dump(mode="json")
 
 
@@ -40,7 +45,8 @@ def _review_terminal(instance: UUID, payload: bytes) -> dict[str, object]:
     from jeff.infrastructure.runtime_ipc.pty_session import PtyReviewRequest
 
     request = PtyReviewRequest(
-        expected_instance_id=instance, call=PtyAuthorityOperation.model_validate_json(payload),
+        expected_instance_id=instance,
+        call=PtyAuthorityOperation.model_validate_json(payload),
     )
     client = _runtime.RuntimeProjectClient(_runtime._selected_layout)
     return client.pty_review(request, deadline=time.monotonic() + 6).model_dump(mode="json")

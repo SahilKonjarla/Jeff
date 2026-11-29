@@ -40,8 +40,11 @@ def _start() -> ServiceStart:
 
 def _attempt(manifest: ServiceStart | ServiceStop, reviewed: str | None = None) -> ServiceAttempt:
     return ServiceAttempt(
-        manifest=manifest, reviewed_digest=reviewed or manifest.digest,
-        job_id=uuid4(), claim_id=uuid4(), worker_instance_id=uuid4(),
+        manifest=manifest,
+        reviewed_digest=reviewed or manifest.digest,
+        job_id=uuid4(),
+        claim_id=uuid4(),
+        worker_instance_id=uuid4(),
     )
 
 
@@ -54,14 +57,18 @@ def _resources(container_id: str = "c" * 64) -> ServiceResources:
 
 def _running(start: ServiceAttempt, resources: ServiceResources) -> tuple[ServiceEvent, ...]:
     history = append_service_event(start, (), ServiceEvent(phase="intent"))
-    history = append_service_event(start, history, ServiceEvent(phase="created", resources=resources))
+    history = append_service_event(
+        start, history, ServiceEvent(phase="created", resources=resources)
+    )
     return append_service_event(start, history, ServiceEvent(phase="running", resources=resources))
 
 
 def _stop(start: ServiceAttempt, resources: ServiceResources) -> ServiceStop:
     return ServiceStop(
-        target=start.manifest.target, start_job_id=start.job_id,
-        start_manifest_digest=start.reviewed_digest, resources=resources,
+        target=start.manifest.target,
+        start_job_id=start.job_id,
+        start_manifest_digest=start.reviewed_digest,
+        resources=resources,
     )
 
 
@@ -79,9 +86,13 @@ def test_start_review_digest_covers_target_image_network_and_limits() -> None:
         with pytest.raises(ValueError, match="does not match"):
             append_service_event(_attempt(manifest, start.digest), (), ServiceEvent(phase="intent"))
     for changed in (
-        {"docker_published_ports": True}, {"external_egress": True}, {"network": "bridge"},
-        {"health_relay": {"host": "0.0.0.0"}}, {"health_relay": {"port": 41000}},
-        {"health_relay": {"path": "/other"}}, {"health_relay": {"method": "POST"}},
+        {"docker_published_ports": True},
+        {"external_egress": True},
+        {"network": "bridge"},
+        {"health_relay": {"host": "0.0.0.0"}},
+        {"health_relay": {"port": 41000}},
+        {"health_relay": {"path": "/other"}},
+        {"health_relay": {"method": "POST"}},
         {"health_relay": {"container_port": 9000}},
     ):
         with pytest.raises(ValidationError):
@@ -106,9 +117,12 @@ def test_start_requires_exact_resources_and_separate_stop_review() -> None:
         append_service_event(
             stop_attempt, stopped, ServiceEvent(phase="stopped", resources=_resources("e" * 64))
         )
-    assert append_service_event(
-        stop_attempt, stopped, ServiceEvent(phase="stopped", resources=resources)
-    )[-1].phase == "stopped"
+    assert (
+        append_service_event(
+            stop_attempt, stopped, ServiceEvent(phase="stopped", resources=resources)
+        )[-1].phase
+        == "stopped"
+    )
 
 
 def test_unconfirmed_start_is_terminal_and_cannot_establish_stop_provenance() -> None:
@@ -116,7 +130,9 @@ def test_unconfirmed_start_is_terminal_and_cannot_establish_stop_provenance() ->
     intent = append_service_event(start, (), ServiceEvent(phase="intent"))
     with pytest.raises(ValueError, match="exact observed"):
         append_service_event(start, intent, ServiceEvent(phase="created"))
-    created = append_service_event(start, intent, ServiceEvent(phase="created", resources=_resources()))
+    created = append_service_event(
+        start, intent, ServiceEvent(phase="created", resources=_resources())
+    )
     uncertain = append_service_event(start, created, ServiceEvent(phase="unknown"))
     assert not stop_matches_start(_stop(start, _resources()), start, uncertain)
     early = append_service_event(start, intent, ServiceEvent(phase="unknown"))
@@ -134,8 +150,10 @@ def test_birth_evidence_cannot_drift() -> None:
     intent = (ServiceEvent(phase="intent"),)
     actual = _resources()
     created = append_service_event(start, intent, ServiceEvent(phase="created", resources=actual))
-    replacement = actual.model_copy(update={"container": ResourceIdentity(
-        id=actual.container.id, created_at="2025-11-23T13:00:00Z"
-    )})
+    replacement = actual.model_copy(
+        update={
+            "container": ResourceIdentity(id=actual.container.id, created_at="2025-11-23T13:00:00Z")
+        }
+    )
     with pytest.raises(ValueError, match="exact resource"):
         append_service_event(start, created, ServiceEvent(phase="running", resources=replacement))

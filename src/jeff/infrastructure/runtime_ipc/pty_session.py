@@ -5,6 +5,7 @@ original daemon, job, and session; it cannot start or recover a terminal.
 """
 
 import time
+from collections.abc import Callable
 from typing import Annotated, Literal, Protocol, Self
 from uuid import UUID
 
@@ -17,6 +18,9 @@ from jeff.application.execution.native_pty import NativePtyLaunchCall
 from jeff.application.execution.pty_authority import PtyAuthorityOperation, PtyAuthorityRecord
 from jeff.application.execution.pty_session import PtyRequest, PtySession
 from jeff.application.execution.pty_terminal import TerminalAttachment, TerminalEnd, TerminalOutput
+from jeff.application.runtime import ControlFault
+
+from .connection import ControlConnection
 
 
 class PtyReviewRequest(_Model):
@@ -26,7 +30,10 @@ class PtyReviewRequest(_Model):
 
     @model_validator(mode="after")
     def review_only(self) -> Self:
-        if self.call.operation == "claim" or self.call.owner_instance_id != self.expected_instance_id:
+        if (
+            self.call.operation == "claim"
+            or self.call.owner_instance_id != self.expected_instance_id
+        ):
             raise ValueError("Only scoped review operations are available.")
         return self
 
@@ -62,9 +69,32 @@ class PtyStartReply(_Model):
 
     @model_validator(mode="after")
     def shape(self) -> Self:
-        if any((value is not None) != (self.outcome == "ready") for value in (self.job_id, self.session_id)):
+        if any(
+            (value is not None) != (self.outcome == "ready")
+            for value in (self.job_id, self.session_id)
+        ):
             raise ValueError("Only ready launches return attachment identity.")
         return self
+
+
+def exchange_reviewed_pty[Reply: PtyReviewReply | PtyStartReply](
+    connect: Callable[[float], ControlConnection],
+    exchange: Callable[[ControlConnection, PtyReviewRequest | PtyStartRequest, type[Reply]], Reply],
+    request: PtyReviewRequest | PtyStartRequest,
+    model: type[Reply],
+    deadline: float,
+) -> Reply:
+    """Send a single review or start and verify its instance and request binding."""
+    with connect(deadline) as connection:
+        if connection.identity.instance_id != request.expected_instance_id:
+            raise ControlFault("runtime_ownership_unconfirmed")
+        reply = exchange(connection, request, model)
+        if (reply.instance_id, reply.request_id) != (
+            request.expected_instance_id,
+            request.call.request_id,
+        ):
+            raise ControlFault("runtime_protocol_error")
+        return reply
 
 
 class PtySessionRequest(_Model):
@@ -101,16 +131,23 @@ class PtySessionRequest(_Model):
 
 class PtySessionReply(_Model):
     kind: Literal["pty_session_reply_v1"] = "pty_session_reply_v1"
-    outcome: Literal["refused", "unknown", "idle", "attached", "accepted", "output", "exited", "cancelled"]
+    outcome: Literal[
+        "refused", "unknown", "idle", "attached", "accepted", "output", "exited", "cancelled"
+    ]
     session: PtySession | None = None
     text: str | None = Field(default=None, min_length=1, max_length=1024, pattern=r"^[ -~\n]+$")
     exit_code: StrictInt | None = Field(default=None, ge=0, le=255)
 
     @model_validator(mode="after")
     def shape(self) -> Self:
-        if any((value is not None) != (self.outcome == kind) for kind, value in (
-            ("attached", self.session), ("output", self.text), ("exited", self.exit_code),
-        )):
+        if any(
+            (value is not None) != (self.outcome == kind)
+            for kind, value in (
+                ("attached", self.session),
+                ("output", self.text),
+                ("exited", self.exit_code),
+            )
+        ):
             raise ValueError("Invalid PTY reply facts.")
         return self
 
@@ -129,7 +166,13 @@ class RpcTerminalAttachment:
     """Client-side terminal port; does not launch, reconstruct or retry a session."""
 
     def __init__(
-        self, exchange: TerminalExchange, instance: UUID, job: UUID, session: UUID, *, deadline_ms: int,
+        self,
+        exchange: TerminalExchange,
+        instance: UUID,
+        job: UUID,
+        session: UUID,
+        *,
+        deadline_ms: int,
     ) -> None:
         self._exchange = exchange
         self._scope = (instance, job, session)
@@ -137,7 +180,9 @@ class RpcTerminalAttachment:
         reply = self._call("describe", deadline_ms=deadline_ms)
         facts = reply.session
         if (
-            reply.outcome != "attached" or facts is None or facts.stage != "active"
+            reply.outcome != "attached"
+            or facts is None
+            or facts.stage != "active"
             or (facts.owner_instance_id, facts.job_id, facts.session_id) != self._scope
         ):
             raise ValueError("The requested PTY session is not available.")
@@ -148,22 +193,35 @@ class RpcTerminalAttachment:
         return self._session
 
     def _call(
-        self, operation: Literal["describe", "receive", "submit"], *,
-        deadline_ms: int, request: PtyRequest | None = None,
+        self,
+        operation: Literal["describe", "receive", "submit"],
+        *,
+        deadline_ms: int,
+        request: PtyRequest | None = None,
     ) -> PtySessionReply:
         instance, job, session = self._scope
         left = deadline_ms - time.monotonic_ns() // 1_000_000
         if left < 1:
             raise TimeoutError
-        return self._exchange(PtySessionRequest(
-            operation=operation, expected_instance_id=instance, job_id=job,
-            session_id=session, remaining_ms=min(left, 5000), request=request,
-        ), deadline=deadline_ms / 1000)
+        return self._exchange(
+            PtySessionRequest(
+                operation=operation,
+                expected_instance_id=instance,
+                job_id=job,
+                session_id=session,
+                remaining_ms=min(left, 5000),
+                request=request,
+            ),
+            deadline=deadline_ms / 1000,
+        )
 
     def submit(self, request: PtyRequest, *, deadline_ms: int) -> Literal["accepted", "unknown"]:
         if not self._sealed:
             try:
-                if self._call("submit", deadline_ms=deadline_ms, request=request).outcome == "accepted":
+                if (
+                    self._call("submit", deadline_ms=deadline_ms, request=request).outcome
+                    == "accepted"
+                ):
                     return "accepted"
             except Exception:
                 pass
@@ -188,18 +246,25 @@ class RpcTerminalAttachment:
 
 
 def exchange_on_worker(
-    attachment: TerminalAttachment, call: PtySessionRequest, *, deadline: float,
+    attachment: TerminalAttachment,
+    call: PtySessionRequest,
+    *,
+    deadline: float,
 ) -> PtySessionReply:
     """Call only on the worker that owns the live attachment."""
     facts = attachment.session
-    if (
-        (call.expected_instance_id, call.job_id, call.session_id)
-        != (facts.owner_instance_id, facts.job_id, facts.session_id)
-        or time.monotonic() >= deadline
-    ):
+    if (call.expected_instance_id, call.job_id, call.session_id) != (
+        facts.owner_instance_id,
+        facts.job_id,
+        facts.session_id,
+    ) or time.monotonic() >= deadline:
         return PtySessionReply(outcome="refused")
     if call.operation == "describe":
-        return PtySessionReply(outcome="attached", session=facts) if facts.stage == "active" else PtySessionReply(outcome="refused")
+        return (
+            PtySessionReply(outcome="attached", session=facts)
+            if facts.stage == "active"
+            else PtySessionReply(outcome="refused")
+        )
     end_ms = int(deadline * 1000)
     if call.operation == "submit":
         assert call.request is not None
