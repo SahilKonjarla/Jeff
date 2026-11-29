@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from jeff.application.dispatch import ProjectCall, ProjectDispatcher, ReceiptQuery
-from jeff.application.projects import Failure, ProjectService
+from jeff.application.projects import Failure, ProjectService, Success
 from jeff.application.questions import QuestionService, QuestionSuccess
 from jeff.application.runtime import RuntimeIdentityData, RuntimeLayout
 from jeff.application.storage import ReceiptScope
@@ -103,7 +103,8 @@ def test_config_is_read_only_unindexed_and_changes_use_existing_policy(
             config = ProjectCall(operation="config", directory=git_repo)
             before = layout.database.read_bytes(), layout.database.stat().st_mtime_ns
             result = dispatch.execute(config, time.monotonic() + 10)
-            assert result.result.ok and result.result.data.project_id == str(project_id), result
+            assert isinstance(result.result, Success), result
+            assert result.result.data.project_id == str(project_id)
             assert result.accepted is False and result.receipt is None
             assert (layout.database.read_bytes(), layout.database.stat().st_mtime_ns) == before
             assert storage.lookup(Project(project_id, git_repo)) is None

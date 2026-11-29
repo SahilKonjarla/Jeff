@@ -1,6 +1,6 @@
 # Jeff
 
-Local, human-supervised developer assistant for **macOS**. M02–M04 are accepted within their recorded evidence limits: authenticated daemon lifecycle, project/Git questions, durable history, diagnostics, approved Docker jobs, and a pytest workflow with failure details, failed-only retry, live logs and a durable notification inbox. Desktop, voice, reasoning providers, Pi/MCP/SSH integration and service orchestration remain later milestones.
+Local, human-supervised developer assistant for **macOS**. Accepted work covers authenticated daemon lifecycle, project/Git questions, durable history, approved Docker and pytest jobs, and the fixed M05 service and terminal fixtures. M05 includes owned service control, an offline image build, and bounded container and native macOS terminals. The M06 desktop handoff is documented; desktop implementation, voice, models, and Pi/MCP/SSH integration have not started.
 
 Docker is the backend for explicitly declared application jobs, not a replacement for the native Jeff daemon or permission to containerize development checks. Linux Jeff client/runtime compatibility is out of scope. [Source map](src/README.md), [CLI contract and uncertainty guidance](src/jeff/interfaces/README.md), [test map](tests/README.md).
 
@@ -72,6 +72,16 @@ the same notification ID can appear again, including after a daemon restart.
 A watched job whose outcome cannot be confirmed is reported as interrupted, not
 as a test pass or failure.
 
+## Development services and terminals (M05)
+
+From a registered project, `jeff process list --json` and `jeff process ports --json` inspect native processes and listeners. With a declared Compose inspection target, `jeff docker status --json` reports container health and Docker-published port metadata. `jeff docker logs api --json` is an opt-in, sanitized one-shot tail; it does not support `--follow`. Docker-published ports and daemon-owned readiness relays are different facts.
+
+The fixed `sandbox-project/api` fixture supports reviewed start, in-place restart, stop, removal, pinned image acquisition, and an offline build. `jeff project up` **proposes** a start. Use `jeff project approve APPROVAL_ID --digest REVIEWED_SHA256` and `jeff project apply APPROVAL_ID --digest REVIEWED_SHA256` as separate steps. An unconfirmed readiness check does not undo a confirmed start. `jeff project down START_JOB_ID` proposes stop; `--remove` proposes separate exact cleanup after stop. BuildKit requires the opt-in ARM64 VM bundle and v4 service journal. The build retains a verified untagged OCI archive; it does not import, tag, or start it.
+
+`jeff terminal-review INSTANCE OPERATION.json`, `jeff terminal-start INSTANCE REQUEST.json`, and `jeff terminal-attach INSTANCE JOB SESSION` implement separate review, start, and visible attachment for the fixed fixtures. Native and container approvals are distinct. Native launch binds the signed sandboxed helper, private working directory, and fixed environment; it is not a general host shell. Ctrl-C requests cancellation of only the original owned session. An unconfirmed terminal result is not authority to replay a launch.
+
+See the [runtime setup and journal prerequisites](src/jeff/bootstrap/runtime/README.md) and [CLI command map](src/jeff/interfaces/cli/README.md). Commands above are syntax examples, not authority to change the normal database or run a live proof.
+
 ## Start and use a project
 
 ```bash
@@ -128,6 +138,8 @@ jeff execution jobs list --limit 16 --after PREVIOUS_NEXT_AFTER --json
 `jeff stop` drains actual work. It may honestly return `runtime_stop_unconfirmed` even when the original daemon child subsequently exits: native exit alone is not confirmation of a job outcome/cleanup. Ctrl-C/disconnection/deactivating the venv is not cancellation.
 
 ## Verification scope
+
+M05 was accepted for the fixed development fixtures and published on `m05-implementation` at `da9ff7b`, not merged. Live Apple ARM64 evidence covers service discovery/readiness, start/restart/stop/exact removal, cached acquisition, the offline VM build, both terminal flows, and collision/unhealthy/daemon-interruption closeout. It does not cover Compose log following, a cold pull, running the built OCI output, fixed-host-port collision, or a distributable signed native helper. PostgreSQL journal proofs used disposable databases, not an upgrade of the normal database.
 
 M04 was accepted at `d7a9afc` after 83 focused source tests, a fresh noneditable
 wheel, three real Docker jobs (failed, failed-only retry, repaired pass), and a

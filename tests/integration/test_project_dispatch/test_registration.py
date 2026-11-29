@@ -268,7 +268,8 @@ def test_failed_index_after_actual_yaml_write_does_not_erase_or_regenerate_ident
             explicit = dispatch.execute(
                 ProjectCall(operation="init", directory=git_repo), time.monotonic() + 10
             )
-            assert explicit.result.ok and explicit.result.data.project_id == preserved_id
+            assert isinstance(explicit.result, Success)
+            assert explicit.result.data.project_id == preserved_id
             assert (git_repo / "jeff.local.yaml").read_bytes() == preserved
         finally:
             reopened.close()

@@ -5,6 +5,8 @@ from uuid import UUID
 
 import typer
 
+from jeff.application.compose_service_commands import ServiceCommandSuccess, ServiceReview
+from jeff.application.compose_status import ComposeLogsSuccess, ComposeStatusSuccess
 from jeff.application.diagnostics import DoctorResult
 from jeff.application.dispatch import DiagnosticSuccess, ProjectStatusSuccess
 from jeff.application.execution import (
@@ -14,6 +16,7 @@ from jeff.application.execution import (
     FreshExecutionReply,
 )
 from jeff.application.history import HistoryPage
+from jeff.application.process_ports import ProcessListSuccess, ProcessPortsSuccess
 from jeff.application.projects import Failure, Success
 from jeff.application.questions import BranchAnswer, ChangesAnswer, QuestionSuccess
 from jeff.application.runtime import ControlSuccess
@@ -26,6 +29,11 @@ def render(
     | ProjectStatusSuccess
     | ControlSuccess
     | DiagnosticSuccess
+    | ComposeStatusSuccess
+    | ComposeLogsSuccess
+    | ProcessPortsSuccess
+    | ProcessListSuccess
+    | ServiceCommandSuccess
     | DoctorResult
     | ExecutionSuccess
     | Failure,
@@ -97,6 +105,86 @@ def render(
             )
         if result.data.next_after is not None:
             typer.echo(f"Next after: {result.data.next_after}")
+    elif isinstance(result, ProcessListSuccess):
+        for pid in result.data.pids:
+            typer.echo(f"PID {pid}")
+        if not result.data.pids:
+            typer.echo("No confirmed project processes.")
+        if result.data.unconfirmed:
+            typer.echo(f"Unconfirmed process observations: {result.data.unconfirmed}")
+    elif isinstance(result, ProcessPortsSuccess):
+        for listener in result.data.listeners:
+            typer.echo(f"{listener.address}:{listener.port} PID {listener.pid}")
+        if not result.data.listeners:
+            typer.echo("No confirmed project loopback listeners.")
+        if result.data.unconfirmed:
+            typer.echo(f"Unconfirmed listeners: {result.data.unconfirmed}")
+    elif isinstance(result, ComposeLogsSuccess):
+        logs = result.data
+        if logs.withheld is not None:
+            typer.echo(f"Compose log tail withheld ({logs.withheld}).")
+        elif not (logs.stdout or logs.stderr):
+            typer.echo("No retained Compose log lines.")
+        else:
+            if logs.stdout:
+                typer.echo(logs.stdout, nl=not logs.stdout.endswith("\n"))
+            if logs.stderr:
+                typer.echo(logs.stderr, err=True, nl=not logs.stderr.endswith("\n"))
+    elif isinstance(result, ServiceCommandSuccess):
+        service = result.data
+        if isinstance(service, ServiceReview):
+            typer.echo(f"Approval: {service.approval_id} ({service.state})")
+            typer.echo(f"Job: {service.job_id}\nManifest SHA256: {service.digest}")
+            typer.echo(service.manifest.model_dump_json(indent=2))
+        else:
+            typer.echo(f"Service outcome: {service.outcome}")
+            if service.built_image is not None:
+                typer.echo(f"OCI image: {service.built_image.image_id}")
+                typer.echo(f"OCI manifest: {service.built_image.manifest_digest}")
+            if result.readiness == "ready":
+                typer.echo("Readiness: ready")
+            elif result.readiness == "unconfirmed":
+                typer.echo("Readiness unconfirmed; service was left running.", err=True)
+            if service.health_relay is not None:
+                relay = service.health_relay
+                typer.echo(f"Health relay: http://{relay.host}:{relay.port}{relay.path}")
+            if service.build_failure_stage is not None:
+                typer.echo(f"Build stopped at: {service.build_failure_stage}", err=True)
+            if service.outcome in ("unknown", "container_removed"):
+                message = (
+                    "Network removal unconfirmed"
+                    if service.outcome == "container_removed"
+                    else "Outcome unknown"
+                )
+                typer.echo(f"{message}; do not replay. Request: {service.request_id}", err=True)
+    elif isinstance(result, ComposeStatusSuccess):
+        health = result.data.health
+        states = (
+            ", ".join(result.data.states)
+            if health is None
+            else ", ".join(
+                f"{state} (health: {status})"
+                for state, status in zip(result.data.states, health, strict=True)
+            )
+        )
+        if not states:
+            states = "no confirmed match" if result.data.ambiguous else "no matching containers"
+        typer.echo(f"{result.data.compose_project}/{result.data.service}: {states}")
+        if result.data.published_ports is not None:
+            for index, ports in enumerate(result.data.published_ports, start=1):
+                if ports is None:
+                    typer.echo(f"Container {index} published ports: unconfirmed")
+                elif not ports:
+                    typer.echo(f"Container {index} published ports: none")
+                else:
+                    for port in ports:
+                        address = f"[{port.host_ip}]" if ":" in port.host_ip else port.host_ip
+                        typer.echo(
+                            f"Container {index} published: {address}:{port.host_port} -> "
+                            f"{port.container_port}/{port.protocol}"
+                        )
+        if result.data.ambiguous:
+            typer.echo("Some Compose candidates could not be attributed to this fixture.")
     elif result.ok:
         data = result.data
         typer.echo(f"Project: {data.project_id}\nRoot: {escape_metadata(data.root)}")
@@ -129,7 +217,14 @@ def render(
                 )
     else:
         typer.echo(f"{result.error.code}: {result.error.message}", err=True)
-    if not result.ok:
+    if not result.ok or (
+        isinstance(result, ServiceCommandSuccess)
+        and not isinstance(result.data, ServiceReview)
+        and (
+            result.data.outcome in ("unknown", "container_removed")
+            or result.readiness == "unconfirmed"
+        )
+    ):
         raise typer.Exit(code=1)
 
 

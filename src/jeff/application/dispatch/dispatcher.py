@@ -5,8 +5,27 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
+from jeff.application.compose_service_commands import (
+    ServiceCommands,
+    ServiceCommandSuccess,
+    service_failure,
+)
+from jeff.application.compose_status import (
+    ComposeLogsReader,
+    ComposeLogsSuccess,
+    ComposeStatusReader,
+    ComposeStatusSuccess,
+    compose_logs_failure,
+    compose_status_failure,
+)
 from jeff.application.history import ActivityRecord, activity_code
-from jeff.application.projects import Failure, ProjectService, Success
+from jeff.application.process_ports import (
+    ProcessListReader,
+    ProcessListSuccess,
+    ProcessPortsReader,
+    ProcessPortsSuccess,
+)
+from jeff.application.projects import ErrorData, Failure, ProjectService, Success
 from jeff.application.questions import QuestionService, QuestionSuccess, question_intent
 from jeff.application.runtime import RuntimeIdentityData
 from jeff.application.storage import (
@@ -38,7 +57,18 @@ class ProjectDispatcher:
         questions: QuestionService,
         store: DispatchStore,
         identity: RuntimeIdentityData,
+        *,
+        compose_status: ComposeStatusReader | None = None,
+        process_ports: ProcessPortsReader | None = None,
+        process_list: ProcessListReader | None = None,
+        compose_logs: ComposeLogsReader | None = None,
+        service_commands: ServiceCommands | None = None,
     ) -> None:
+        self.compose_status = compose_status
+        self.compose_logs = compose_logs
+        self.service_commands = service_commands
+        self.process_ports = process_ports
+        self.process_list = process_list
         self.projects, self.questions, self.store, self.identity = (
             projects,
             questions,
@@ -101,7 +131,14 @@ class ProjectDispatcher:
         """
 
         def reply(
-            result: Success | QuestionSuccess | Failure,
+            result: Success
+            | QuestionSuccess
+            | ComposeStatusSuccess
+            | ComposeLogsSuccess
+            | ProcessPortsSuccess
+            | ProcessListSuccess
+            | ServiceCommandSuccess
+            | Failure,
             accepted: bool | None = False,
             receipt: Receipt | None = None,
         ) -> DispatchReply:
@@ -115,6 +152,76 @@ class ProjectDispatcher:
 
         if call.operation == "config":
             return reply(self._config(call, absolute_deadline))
+        if call.operation == "service.lifecycle":
+            command = call.service_command
+            if self.service_commands is None or command is None:
+                return reply(service_failure())
+            target = self._bind(call, absolute_deadline)
+            if isinstance(target, Failure):
+                return reply(target)
+            try:
+                if self.store.lookup(target, deadline=absolute_deadline) is None:
+                    return reply(service_failure())
+            except StorageFault as error:
+                return reply(storage_failure(error.code))
+            return reply(
+                self.service_commands.execute(target, call.request_id, command, absolute_deadline)
+            )
+        if call.operation in ("process.ports", "process.list"):
+            reader = self.process_ports if call.operation == "process.ports" else self.process_list
+            prefix = call.operation.replace(".", "_")
+            if reader is None:
+                return reply(
+                    Failure(
+                        error=ErrorData(
+                            code=f"{prefix}_unavailable",
+                            message="Native process inspection is unavailable.",
+                        )
+                    )
+                )
+            target = self._bind(call, absolute_deadline)
+            if isinstance(target, Failure):
+                return reply(target)
+            try:
+                registered = self.store.lookup(target, deadline=absolute_deadline)
+            except StorageFault as error:
+                return reply(storage_failure(error.code))
+            if registered is None:
+                return reply(
+                    Failure(
+                        error=ErrorData(
+                            code=f"{prefix}_project_not_registered",
+                            message=(
+                                "Register this project with the running daemon before inspection."
+                            ),
+                        )
+                    )
+                )
+            return reply(reader(target, absolute_deadline))
+        if call.operation in ("docker.status", "docker.logs"):
+            logs = call.operation == "docker.logs"
+            unavailable = (
+                compose_logs_failure("compose_logs_not_configured")
+                if logs
+                else compose_status_failure("compose_status_not_configured")
+            )
+            if (logs and self.compose_logs is None) or (not logs and self.compose_status is None):
+                return reply(unavailable)
+            target = self._bind(call, absolute_deadline)
+            if isinstance(target, Failure):
+                return reply(target)
+            try:
+                if self.store.lookup(target, deadline=absolute_deadline) is None:
+                    return reply(unavailable)
+            except StorageFault as error:
+                return reply(storage_failure(error.code))
+            if logs:
+                if self.compose_logs is None or call.compose_service is None:
+                    return reply(unavailable)
+                return reply(self.compose_logs(target, call.compose_service, absolute_deadline))
+            if self.compose_status is None:
+                return reply(unavailable)
+            return reply(self.compose_status(target, absolute_deadline))
         intent: Literal["init", "ask.branch", "ask.changes"] | None = (
             "init" if call.operation == "init" else question_intent(call.question or "")
         )

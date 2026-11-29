@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable
 from hashlib import sha256
 from pathlib import Path
-from typing import get_type_hints
+from typing import Any, get_type_hints
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -15,17 +15,17 @@ from jeff.application import dispatch
 from jeff.application import runtime as runtime_contracts
 from jeff.application.runtime import RuntimeIdentityData
 
-# Project status embeds the PostgreSQL-aware ControlObservation schema.
-SCHEMA_DIGEST = "6113f45f48775afc7c6496d2441144e2939414b4026173b1b27a854d30949882"
+# Preserve the pre-M05 contract after removing the explicitly added M05 surface.
+SCHEMA_DIGEST = "06b75cd32abeb3ffd583990fdebe75078e989cdf3d57432cea9ed39cba8fc6a9"
 WIRE_DIGEST = "5125e7d99d993df0322d91827eba3f7ba60061f4d7f73d9b7976e202ccdd3f06"
-SIGNATURE_DIGEST = "566af34c1f88990b1b1d48fb08b07dc388c89b588ebfa51e6faee3420ad12328"
+SIGNATURE_DIGEST = "d41fdfa76930eaffa068fcd531d68c1191598d4556cc5cc54fa5feac32e70a19"
 
 
 def _digest(value: object) -> str:
     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _schemas() -> dict[str, object]:
+def _schemas() -> dict[str, dict[str, Any]]:
     return {
         name: value.model_json_schema()
         for name, value in vars(dispatch).items()
@@ -104,7 +104,57 @@ def _signatures() -> dict[str, str]:
 
 
 def test_dispatch_model_schemas_match_current_runtime_contract() -> None:
-    assert _digest(_schemas()) == SCHEMA_DIGEST
+    schemas = _schemas()
+    for name, schema in schemas.items():
+        if name == "ProjectCall" or "ProjectCall" in schema.get("$defs", {}):
+            call = schema if name == "ProjectCall" else schema["$defs"]["ProjectCall"]
+            props = call["properties"]
+            for operation in ("process.ports", "process.list", "docker.logs", "service.lifecycle"):
+                props["operation"]["enum"].remove(operation)
+            del (
+                props["compose_service"],
+                props["service_command"],
+                schema["$defs"]["ServiceCommand"],
+            )
+            if not schema["$defs"]:
+                del schema["$defs"]
+        if name == "DispatchReply":
+            status_props = schema["$defs"]["ComposeStatusData"]["properties"]
+            del status_props["health"], status_props["published_ports"]
+            del schema["$defs"]["PublishedPort"]
+            schema["properties"]["result"]["anyOf"].remove({"$ref": "#/$defs/ProcessPortsSuccess"})
+            schema["properties"]["result"]["anyOf"].remove({"$ref": "#/$defs/ProcessListSuccess"})
+            schema["properties"]["result"]["anyOf"].remove({"$ref": "#/$defs/ComposeLogsSuccess"})
+            schema["properties"]["result"]["anyOf"].remove(
+                {"$ref": "#/$defs/ServiceCommandSuccess"}
+            )
+            for added in (
+                "NativeListener",
+                "ProcessPortsData",
+                "ProcessPortsSuccess",
+                "ProcessListData",
+                "ProcessListSuccess",
+                "ComposeLogsData",
+                "ComposeLogsSuccess",
+                "ServiceCommandSuccess",
+                "ServiceReview",
+                "ServiceWorkResult",
+                "ServiceStart",
+                "ServiceStop",
+                "ServiceRestart",
+                "ServiceRemove",
+                "ServiceImagePull",
+                "ServiceBuild",
+                "BuiltServiceImage",
+                "ServiceTarget",
+                "ServiceResources",
+                "ResourceIdentity",
+                "HealthRelayEndpoint",
+                "HealthRelayGrant",
+                "AuthorityState",
+            ):
+                del schema["$defs"][added]
+    assert _digest(schemas) == SCHEMA_DIGEST
 
 
 def test_wire_serialization_and_history_union_defaults_remain_identical() -> None:
@@ -112,7 +162,18 @@ def test_wire_serialization_and_history_union_defaults_remain_identical() -> Non
 
 
 def test_public_service_signatures_remain_identical() -> None:
-    assert _digest(_signatures()) == SIGNATURE_DIGEST
+    signatures = _signatures()
+    key = "ProjectDispatcher.__init__"
+    for addition in (
+        ", process_ports: jeff.application.process_ports.ProcessPortsReader | None = None",
+        ", process_list: jeff.application.process_ports.ProcessListReader | None = None",
+        ", compose_logs: jeff.application.compose_status.ComposeLogsReader | None = None",
+        ", service_commands: jeff.application.compose_service_commands.ServiceCommands"
+        " | None = None",
+    ):
+        assert addition in signatures[key]
+        signatures[key] = signatures[key].replace(addition, "")
+    assert _digest(signatures) == SIGNATURE_DIGEST
 
 
 def test_facade_exports_alias_definitions_without_wrappers() -> None:

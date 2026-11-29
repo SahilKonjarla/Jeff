@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from jeff.application.dispatch import ProjectCall, SubscriptionQuery
+from jeff.application.projects import Success
 from jeff.application.runtime import ControlFault, ControlSuccess, RuntimeLayout
 from jeff.infrastructure.runtime_ipc import RuntimeProjectClient
 from jeff.infrastructure.runtime_process import RuntimeController
@@ -83,7 +84,7 @@ else:print(r.model_dump_json())
         started = control.start()
         assert isinstance(started, ControlSuccess) and started.data.storage.schema_version == 12
         configured = client.execute(ProjectCall(operation="config", directory=git_repo))
-        assert configured.result.ok
+        assert isinstance(configured.result, Success)
         assert configured.result.data.project_id == initial["result"]["data"]["project_id"]
         before = layout.credential.stat().st_ino, layout.database.read_bytes()
         for operation in ("start", "status"):

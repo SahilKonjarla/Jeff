@@ -1,12 +1,14 @@
 """Lazy CLI composition; concrete adapters remain bootstrap's responsibility."""
 
 from collections.abc import Callable
+from uuid import UUID
 
 import typer
 
 from jeff.application.diagnostics import RuntimeDiagnostics
 from jeff.application.dispatch import ProjectClient
 from jeff.application.execution import ExecutionCancelClient, ExecutionClient, FreshExecutionClient
+from jeff.application.execution.pty_terminal import TerminalAttachment
 from jeff.application.runtime import RuntimeControl
 
 from . import (
@@ -25,6 +27,9 @@ def create_app(
     execution: Callable[[], ExecutionClient] | None = None,
     fresh_execution: Callable[[], FreshExecutionClient] | None = None,
     cancellation: Callable[[], ExecutionCancelClient] | None = None,
+    pty_attach: Callable[[UUID, UUID, UUID], TerminalAttachment] | None = None,
+    pty_start: Callable[[UUID, bytes], dict[str, object]] | None = None,
+    pty_review: Callable[[UUID, bytes], dict[str, object]] | None = None,
 ) -> typer.Typer:
     """Build a CLI without invoking factories or selecting an installation.
 
@@ -55,4 +60,15 @@ def create_app(
     runtime_commands.register(app, control, diagnostics)
     project_commands.register(app, client, latest_pytest)
     history_commands.register(app, debug_app, client)
+    if pty_attach is not None:
+        from .pty_terminal import register_terminal_attach
+
+        register_terminal_attach(app, pty_attach)
+    if pty_start is not None or pty_review is not None:
+        from .pty_terminal import register_terminal_request
+
+        if pty_start is not None:
+            register_terminal_request(app, pty_start)
+        if pty_review is not None:
+            register_terminal_request(app, pty_review, review=True)
     return app

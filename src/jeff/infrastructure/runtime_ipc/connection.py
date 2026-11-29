@@ -7,6 +7,8 @@ import time
 from typing import Self
 from uuid import UUID, uuid4
 
+from pydantic import BaseModel
+
 from jeff.application.runtime import (
     DEFAULT_RUNTIME_LIMITS,
     PROTOCOL_REVISION,
@@ -21,6 +23,22 @@ from jeff.application.runtime import (
 from jeff.infrastructure.runtime_state import RuntimeStateStore
 
 from .. import runtime_ipc as ipc
+
+
+def exchange_application_request[Reply: BaseModel](
+    connection: "ControlConnection", request: BaseModel, model: type[Reply]
+) -> Reply:
+    """Exchange one application request on the authenticated connection."""
+    if connection.used:
+        raise ControlFault("runtime_protocol_error")
+    connection.used = True
+    connection.connection.settimeout(ipc._remaining(connection.deadline))
+    connection.connection.sendall(
+        ipc.encode_message(request.model_dump(mode="json"), DEFAULT_RUNTIME_LIMITS.request_bytes)
+    )
+    return ipc.receive_message(
+        connection.connection, DEFAULT_RUNTIME_LIMITS.response_bytes, connection.deadline, model
+    )
 
 
 class ControlConnection:

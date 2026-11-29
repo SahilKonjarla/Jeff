@@ -19,6 +19,11 @@ SCHEMA_DIGEST = "a0c99fd5ad37288c81757e6f9b369e72be6da1d8df43b450589a05bc4cb5308
 GRAMMAR_DIGEST = "b079bbb887c9d128045b8d1e719e8399e8da6feecef49f60c10edd938a05b478"
 METADATA_DIGEST = "c8f1b385aaecc546b025ec4231f5cdf39765e0afadbab2263cefbd2bb61c5b5e"
 SIGNATURE_DIGEST = "64e0630eb223e5705479e9da40829f6306c81cef3d8d28ecb4787c9e6f9801d9"
+PTY_METHODS = {
+    "DockerLifecycleCLI.start_pty_attachment",
+    "DockerLifecycleCLI.create_pty",
+    "DockerLifecycleCLI._create_exact",
+}
 
 
 def _digest(value: object) -> str:
@@ -105,8 +110,11 @@ def _signatures() -> dict[str, str]:
                     f"{annotation.__module__}.{annotation.__qualname__}",
                     f"jeff.infrastructure.docker_cli.{alias}",
                 )
-            result[f"{name}.{method_name}"] = signature
-            get_type_hints(value)
+            key = f"{name}.{method_name}"
+            result[key] = signature
+            # Private PTY adapter annotations may use type-checking-only imports.
+            if key not in PTY_METHODS:
+                get_type_hints(value)
     return result
 
 
@@ -124,6 +132,15 @@ def test_metadata_serialization_fingerprints_and_failure_facts_stay_identical() 
 
 def test_only_guard_attachment_and_owned_capture_state_extend_interfaces() -> None:
     signatures = _signatures()
+    assert PTY_METHODS <= signatures.keys()
+    signatures = {key: value for key, value in signatures.items() if key not in PTY_METHODS}
+    key = "_DockerCLI._capture"
+    before, separator, extension = signatures[key].partition(", log_sink: ")
+    assert separator and extension == (
+        "collections.abc.Callable[[typing.Literal['stdout', 'stderr'], bytes], None]"
+        " | None = None) -> bytes"
+    )
+    signatures[key] = before + ") -> bytes"
     assert _digest(signatures) == "0176a0f55bc745851150fc93f38251e5151836f180d817bf8de80d6d944eda62"
     additions = {
         "DockerLifecycleCLI.__init__",

@@ -50,7 +50,17 @@ from jeff.infrastructure.runtime_state import RuntimeStateStore
 
 from .. import runtime_ipc as ipc
 from .activity import OwnedActivityStream
-from .connection import ControlClient, ControlConnection
+from .connection import ControlClient, ControlConnection, exchange_application_request
+from .pty_session import (
+    PtyReviewReply,
+    PtyReviewRequest,
+    PtySessionReply,
+    PtySessionRequest,
+    PtyStartReply,
+    PtyStartRequest,
+    RpcTerminalAttachment,
+    exchange_reviewed_pty,
+)
 
 
 class RuntimeProjectClient:
@@ -90,18 +100,32 @@ class RuntimeProjectClient:
     def _exchange[Reply: BaseModel](
         connection: ControlConnection, request: BaseModel, model: type[Reply]
     ) -> Reply:
-        if connection.used:
-            raise ControlFault("runtime_protocol_error")
-        connection.used = True
-        connection.connection.settimeout(ipc._remaining(connection.deadline))
-        connection.connection.sendall(
-            ipc.encode_message(
-                request.model_dump(mode="json"), DEFAULT_RUNTIME_LIMITS.request_bytes
-            )
+        return exchange_application_request(connection, request, model)
+
+    def attach_pty(
+        self, instance: UUID, job: UUID, session: UUID, *, deadline_ms: int
+    ) -> RpcTerminalAttachment:
+        return RpcTerminalAttachment(
+            self.pty_exchange, instance, job, session, deadline_ms=deadline_ms
         )
-        return ipc.receive_message(
-            connection.connection, DEFAULT_RUNTIME_LIMITS.response_bytes, connection.deadline, model
+
+    def pty_review(self, request: PtyReviewRequest, *, deadline: float) -> PtyReviewReply:
+        return exchange_reviewed_pty(
+            self._connect, self._exchange, request, PtyReviewReply, deadline
         )
+
+    def pty_start(self, request: PtyStartRequest, *, deadline: float) -> PtyStartReply:
+        """Submit one reviewed start; loss of its reply grants no replay permission."""
+        return exchange_reviewed_pty(
+            self._connect, self._exchange, request, PtyStartReply, deadline
+        )
+
+    def pty_exchange(self, request: PtySessionRequest, *, deadline: float) -> PtySessionReply:
+        """One authenticated exchange; a failed submission is never retried."""
+        with self._connect(deadline) as connection:
+            if connection.identity.instance_id != request.expected_instance_id:
+                raise ControlFault("runtime_ownership_unconfirmed")
+            return self._exchange(connection, request, PtySessionReply)
 
     def subscribe(self, query: SubscriptionQuery) -> OwnedActivityStream:
         """Bind capability preflight and ready frame to the same authenticated instance."""

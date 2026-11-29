@@ -7,6 +7,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass
 
+from jeff.application.compose_service_worker import ServiceWork, ServiceWorker, ServiceWorkResult
 from jeff.application.dispatch import (
     DispatchReply,
     EvidenceQuery,
@@ -40,6 +41,8 @@ from jeff.application.execution import (
 from jeff.application.projects import Failure
 from jeff.application.runtime import DEFAULT_RUNTIME_LIMITS, ControlFault
 
+from .runtime_pty_reservation import OwnedPtyLifetime, PtyReservation
+
 Call = (
     ProjectCall
     | ReceiptQuery
@@ -48,6 +51,7 @@ Call = (
     | ExecutionCall
     | ExecutionStartCall
     | FreshExecutionCall
+    | ServiceWork
 )
 Reply = (
     DispatchReply
@@ -57,14 +61,18 @@ Reply = (
     | ExecutionReply
     | ExecutionStartReply
     | FreshExecutionReply
+    | ServiceWorkResult
 )
 
 
 def _is_start(call: Call) -> bool:
     return (
-        isinstance(call, ExecutionStartCall)
+        isinstance(call, (ExecutionStartCall, ServiceWork))
         or isinstance(call, FreshExecutionCall)
         and call.operation == "start"
+        or isinstance(call, ProjectCall)
+        and call.service_command is not None
+        and call.service_command.operation == "apply"
     )
 
 
@@ -87,6 +95,7 @@ class RuntimeDispatcher:
         fresh: FreshExecutionService | None = None,
         fresh_factory: Callable[[], FreshExecutionService | Failure] | None = None,
         inspection_only: bool = False,
+        service_worker: ServiceWorker | None = None,
     ) -> None:
         self.dispatch = dispatch
         self.execution = execution
@@ -95,6 +104,7 @@ class RuntimeDispatcher:
             raise ValueError("Supply a fresh service or a startup factory, not both.")
         self.fresh = fresh
         self.inspection_only = inspection_only
+        self._service_worker = service_worker
         self.fresh_issue: Failure | None = None
         self._fresh_factory = fresh_factory
         self.initialization: Future[None] = Future()
@@ -103,7 +113,11 @@ class RuntimeDispatcher:
         if fresh_factory is None:
             self.initialization.set_result(None)
         self._execution_reserved = False
-        self._queue: queue.Queue[_Work] = queue.Queue(DEFAULT_RUNTIME_LIMITS.pending_requests)
+        self._queue: queue.Queue[_Work | PtyReservation] = queue.Queue(
+            DEFAULT_RUNTIME_LIMITS.pending_requests
+        )
+        self._pty: PtyReservation | None = None
+        self._pty_uncertain = False
         self._closing = threading.Event()
         self._draining = False
         self._outstanding_actions = 0
@@ -168,12 +182,14 @@ class RuntimeDispatcher:
                 raise ControlFault("runtime_busy")
             if isinstance(call, FreshExecutionCall) and self.fresh is None:
                 raise ControlFault("runtime_capability_unavailable")
+            if isinstance(call, ServiceWork) and self._service_worker is None:
+                raise ControlFault("runtime_capability_unavailable")
             if _is_start(call):
                 if isinstance(call, FreshExecutionCall) and self.inspection_only:
                     raise ControlFault("runtime_capability_unavailable")
                 if isinstance(call, ExecutionStartCall) and self.starter is None:
                     raise ControlFault("runtime_capability_unavailable")
-                if self._execution_reserved:
+                if self._execution_reserved or self._pty_uncertain:
                     raise ControlFault("runtime_busy")
             try:
                 self._queue.put_nowait(_Work(call, deadline, result))
@@ -186,10 +202,47 @@ class RuntimeDispatcher:
         return result
 
     @property
+    def live_pty(self) -> PtyReservation | None:
+        with self._mutex:
+            return self._pty
+
+    def reserve_pty(
+        self,
+        open_session: Callable[[float], OwnedPtyLifetime],
+        *,
+        deadline: float,
+    ) -> PtyReservation:
+        """Reserve the same execution slot used by ordinary reviewed starts."""
+        with self._mutex:
+            if (
+                not self._ready
+                or not self.initialization.done()
+                or self.initialization.exception() is not None
+                or self._closing.is_set()
+                or self._draining
+                or self._execution_reserved
+                or self._pty_uncertain
+                or time.monotonic() >= deadline
+            ):
+                raise ControlFault("runtime_busy")
+            reservation = PtyReservation(open_session, deadline)
+            try:
+                self._queue.put_nowait(reservation)
+            except queue.Full:
+                raise ControlFault("runtime_busy") from None
+            self._pty = reservation
+            self._execution_reserved = True
+            self._outstanding_actions += 1
+            return reservation
+
+    @property
     def shutdown_confirmed(self) -> bool:
         with self._mutex:
             fresh = self.fresh
-        return not isinstance(fresh, FreshExecutionControl) or fresh.shutdown_confirmed
+            pty_confirmed = self._pty is None and not self._pty_uncertain
+        return pty_confirmed and (
+            not isinstance(fresh, FreshExecutionControl) or fresh.shutdown_confirmed
+        )
 
     @property
     def cancellation_available(self) -> bool:
@@ -215,6 +268,8 @@ class RuntimeDispatcher:
         with self._mutex:
             self._draining = True
             fresh = self.fresh
+            if self._pty is not None:
+                self._pty.seal(deadline if deadline is not None else time.monotonic() + 5)
         if deadline is not None and isinstance(fresh, FreshExecutionControl):
             fresh.begin_shutdown(deadline)
 
@@ -223,6 +278,8 @@ class RuntimeDispatcher:
         with self._mutex:
             self._draining = True
             self._closing.set()
+            if self._pty is not None:
+                self._pty.seal(time.monotonic() + 5)
             self._ready = False
             if not self._threads and not self.initialization.done():
                 self.initialization.set_exception(ControlFault("runtime_start_failed"))
@@ -244,6 +301,10 @@ class RuntimeDispatcher:
             if closing
             else "request_timeout"
         )
+        if isinstance(call, ServiceWork):
+            return ServiceWorkResult(
+                request_id=call.request_id, outcome="unknown" if unknown else "refused"
+            )
         if isinstance(call, FreshExecutionCall):
             return FreshExecutionReply(
                 ok=False,
@@ -363,6 +424,18 @@ class RuntimeDispatcher:
                 work = self._queue.get(timeout=0.05)
             except queue.Empty:
                 continue
+            if isinstance(work, PtyReservation):
+                confirmed = False
+                try:
+                    confirmed = work.run()
+                finally:
+                    with self._mutex:
+                        self._pty_uncertain = not confirmed
+                        self._pty = None
+                        self._execution_reserved = False
+                        self._outstanding_actions -= 1
+                    self._queue.task_done()
+                continue
             try:
                 if not work.result.set_running_or_notify_cancel():
                     continue
@@ -379,6 +452,12 @@ class RuntimeDispatcher:
                     # only its observation future may finish at durable admission.
                     self._start_execution(work)
                     continue
+                elif isinstance(work.call, ServiceWork):
+                    result = (
+                        self._service_worker.execute(work.call, work.deadline)
+                        if self._service_worker is not None
+                        else self._refused(work.call)
+                    )
                 elif isinstance(work.call, FreshExecutionCall):
                     result = (
                         self.fresh.execute(work.call, work.deadline)

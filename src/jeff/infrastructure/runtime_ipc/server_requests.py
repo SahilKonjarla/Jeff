@@ -4,7 +4,8 @@ import asyncio
 import hmac
 import socket
 import time
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypedDict, cast
+from uuid import UUID
 
 from jeff.application.dispatch import (
     PROJECT_OPERATIONS,
@@ -20,7 +21,7 @@ from jeff.application.dispatch import (
     StreamFrame,
     SubscriptionRequest,
 )
-from jeff.application.execution import ExecutionReply, FreshExecutionReply
+from jeff.application.execution import ExecutionReply, FreshExecutionReply, ReviewFault
 from jeff.application.runtime import (
     DEFAULT_RUNTIME_LIMITS,
     PROTOCOL_REVISION,
@@ -32,9 +33,24 @@ from jeff.application.runtime import (
     ControlResponse,
 )
 from jeff.domain.runtime import RuntimeState
+from jeff.infrastructure.runtime_pty_reservation import PtyLaunchRefused
 
 from .. import runtime_ipc as ipc
+from .pty_session import (
+    PtyReviewReply,
+    PtyReviewRequest,
+    PtySessionReply,
+    PtySessionRequest,
+    PtyStartReply,
+    PtyStartRequest,
+)
 from .requests import RpcRequest
+
+
+class _PtyStartFacts(TypedDict):
+    instance_id: UUID
+    request_id: UUID
+
 
 if TYPE_CHECKING:
     from .server import ControlServer
@@ -101,6 +117,112 @@ async def _handle(
                 RpcRequest,
             )
         ).root
+        if isinstance(request, PtyReviewRequest):
+            identity = self.identity.instance_id
+            review = self.pty_review
+            outcome = "refused"
+            record = None
+            deadline = began + 5
+            if (
+                not self.stopping
+                and review is not None
+                and request.expected_instance_id == identity
+                and self._project_connections < DEFAULT_RUNTIME_LIMITS.connections - 1
+                and time.monotonic() < deadline
+            ):
+                project_slot = True
+                self._project_connections += 1
+                try:
+                    async with asyncio.timeout(max(0.0, deadline - time.monotonic())):
+                        result = await asyncio.wrap_future(review(request.call, deadline))
+                    record = result.record
+                    outcome = "recorded"
+                except ReviewFault:
+                    pass
+                except Exception:
+                    outcome = "unknown"
+            await ipc._async_send(
+                writer,
+                PtyReviewReply.model_validate(
+                    {
+                        "instance_id": identity,
+                        "request_id": request.call.request_id,
+                        "outcome": outcome,
+                        "record": record,
+                    }
+                ),
+                8192,
+            )
+            return
+        if isinstance(request, PtyStartRequest):
+            identity = self.identity.instance_id
+            facts = _PtyStartFacts(instance_id=identity, request_id=request.call.request_id)
+            start = self.pty_start
+            deadline = began + request.remaining_ms / 1000
+            reservation = None
+            if (
+                self.stopping
+                or start is None
+                or request.expected_instance_id != identity
+                or self._project_connections >= DEFAULT_RUNTIME_LIMITS.connections - 1
+                or time.monotonic() >= deadline
+            ):
+                launch_reply = PtyStartReply(outcome="refused", **facts)
+            else:
+                project_slot = True
+                self._project_connections += 1
+                try:
+                    reservation = start(request.call, deadline)
+                    remaining = max(0.0, deadline - time.monotonic())
+                    async with asyncio.timeout(remaining):
+                        owner, job, session = await asyncio.wrap_future(reservation.ready)
+                    if owner != identity:
+                        raise ValueError("PTY worker owner changed.")
+                    launch_reply = PtyStartReply(
+                        outcome="ready", job_id=job, session_id=session, **facts
+                    )
+                except asyncio.CancelledError:
+                    if reservation is not None:
+                        reservation.seal(time.monotonic() + 5)
+                    raise
+                except PtyLaunchRefused:
+                    launch_reply = PtyStartReply(outcome="refused", **facts)
+                except Exception:
+                    if reservation is not None:
+                        reservation.seal(time.monotonic() + 5)
+                    launch_reply = PtyStartReply(
+                        outcome="unknown" if reservation is not None else "refused", **facts
+                    )
+            try:
+                await ipc._async_send(writer, launch_reply, 8192)
+            except (Exception, asyncio.CancelledError):
+                if reservation is not None:
+                    reservation.seal(time.monotonic() + 5)
+                raise
+            return
+        if isinstance(request, PtySessionRequest):
+            service = self.dispatcher.live_pty if self.dispatcher is not None else None
+            deadline = began + request.remaining_ms / 1000
+            if (
+                self.stopping
+                or service is None
+                or request.expected_instance_id != self.identity.instance_id
+                or self._project_connections >= DEFAULT_RUNTIME_LIMITS.connections - 1
+                or time.monotonic() >= deadline
+            ):
+                reply = PtySessionReply(outcome="refused")
+            else:
+                project_slot = True
+                self._project_connections += 1
+                try:
+                    async with asyncio.timeout_at(
+                        asyncio.get_running_loop().time() + deadline - time.monotonic()
+                    ):
+                        reply = await service.exchange(request, deadline=deadline)
+                except Exception:
+                    reply = PtySessionReply(outcome="unknown")
+            await ipc._async_send(writer, reply, 8192)
+            return
         if isinstance(request, ExecutionCancelRequest):
             # The existing reserved control connection is not an ordinary project slot.
             await ipc._async_send(

@@ -9,9 +9,15 @@ from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from threading import Lock, get_ident
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID, uuid4
 
+from jeff.application.compose_lifecycle import (
+    ServiceAttempt,
+    ServiceAuthorityOperation,
+    ServiceAuthorityResult,
+    ServiceEvent,
+)
 from jeff.application.execution import (
     AuthorityOperation,
     AuthorityResult,
@@ -44,8 +50,12 @@ from jeff.domain.projects import Project
 
 from . import postgres_activity as activity
 from . import postgres_execution as execution
+from . import postgres_service_lifecycle as services
 from .postgres_results import RESULT_DDL, PostgresExecutionResults
 from .postgres_watches import WATCH_DDL, PostgresWatches
+
+if TYPE_CHECKING:
+    from jeff.application.execution.pty_authority import PtyAuthorityRecord, PtyAuthorityResult
 
 
 class Cursor(Protocol):
@@ -92,6 +102,9 @@ class PostgresStorage:
         self._writer_thread: int | None = None
         self._writer_mutex = Lock()
         self._launch_claims: set[UUID] = set()
+        self._pty_launch_claim: PtyAuthorityResult | None = None
+        self._pty_stop_claim: PtyAuthorityResult | None = None
+        self._pty_control_record: PtyAuthorityRecord | None = None
         self._proposal_deadlines: dict[UUID, float] = {}
         self.results = PostgresExecutionResults(
             self._operation, owner_instance_id, self._launch_claims
@@ -126,6 +139,8 @@ class PostgresStorage:
         finally:
             self._writer, self._writer_thread = None, None
             self._launch_claims.clear()
+            self._pty_launch_claim = self._pty_stop_claim = None
+            self._pty_control_record = None
             self._proposal_deadlines.clear()
             try:
                 if connection is not None:
@@ -216,6 +231,20 @@ class PostgresStorage:
             self._launch_claims.add(record.claim_id)
             return AuthorityResult(record=record, launch_claim=record.claim_id)
         return AuthorityResult(record=record)
+
+    def provision_service_journal(self, *, deadline: float) -> None:
+        """Explicit additive migration; never invoked by startup or discovery."""
+        services.provision(self, deadline=deadline)
+
+    def service_authority(
+        self, operation: ServiceAuthorityOperation, *, deadline: float
+    ) -> ServiceAuthorityResult:
+        return services.authority(self, operation, deadline=deadline)
+
+    def record_service(
+        self, attempt: ServiceAttempt, event: ServiceEvent, *, deadline: float
+    ) -> None:
+        services.record(self, attempt, event, deadline=deadline)
 
     def record(self, event: DockerLaunchEvent, *, deadline: float) -> None:
         record = event.intent.record

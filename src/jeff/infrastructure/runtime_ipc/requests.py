@@ -15,6 +15,8 @@ from jeff.application.dispatch import (
 )
 from jeff.application.runtime import ControlRequest
 
+from .pty_session import PtyReviewRequest, PtySessionRequest, PtyStartRequest
+
 
 class RpcRequest(
     RootModel[
@@ -26,7 +28,10 @@ class RpcRequest(
             | ExecutionRequest
             | FreshExecutionRequest
             | ExecutionCancelRequest
-            | SubscriptionRequest,
+            | SubscriptionRequest
+            | PtySessionRequest
+            | PtyStartRequest
+            | PtyReviewRequest,
             Field(discriminator="kind"),
         ]
     ]
