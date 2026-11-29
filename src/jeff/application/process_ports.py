@@ -1,4 +1,7 @@
-"""Bounded public observations of native project loopback listeners."""
+"""Bounded project-scoped observations of native processes and loopback listeners.
+
+An observed PID and port are reportable metadata, not ownership or control.
+"""
 
 from typing import Literal, Protocol
 

@@ -1,4 +1,8 @@
-"""Internal service job orchestration; no public route or concrete Docker backend."""
+"""Execute an exact service review through the existing worker and writer.
+
+The application owns admission and journal ordering; adapters own concrete
+Docker, build, and relay operations. The CLI cannot bypass this boundary.
+"""
 
 import time
 from pathlib import Path
@@ -155,6 +159,7 @@ class ServiceWorker:
         return self._backend.verify(action, deadline=deadline)
 
     def execute(self, call: ServiceWork, deadline: float) -> ServiceWorkResult:
+        """Verify before claiming; mutate only after a fresh claim and durable intent."""
         def reply(
             outcome: ServiceOutcome,
             *, recorded: bool = False, relay: HealthRelayEndpoint | None = None,

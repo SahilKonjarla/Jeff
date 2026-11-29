@@ -1,4 +1,8 @@
-"""Controller orchestration for a future qualified interactive guard; no live wiring."""
+"""Launch a reviewed container terminal on its original reserved worker.
+
+The fixed ARM64 guest uses a non-TTY Docker attachment. This path neither
+uses nor extends the guarded batch-job (JFG2) channel.
+"""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -114,6 +118,7 @@ class PtyLaunchController:
         self._terminal_spent = False
 
     def start(self, call: PtyLaunchCall, *, deadline_ms: int) -> PtyLaunchResult:
+        """Claim once and send bootstrap; the worker must still observe readiness."""
         def reply(
             outcome: Literal["refused", "unknown", "bootstrap_sent"], job_id: UUID | None = None
         ) -> PtyLaunchResult:

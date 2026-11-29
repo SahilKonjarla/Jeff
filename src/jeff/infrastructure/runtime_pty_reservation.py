@@ -115,6 +115,7 @@ class PtyReservation:
                     reply = exchange_on_worker(attachment, message.call, deadline=min(message.deadline, end))
                 except Exception:
                     reply = PtySessionReply(outcome="unknown")
+                # A lost reply can follow an applied action. Seal instead of accepting replay.
                 terminal = reply.outcome in ("exited", "cancelled", "unknown")
                 if terminal:
                     self.seal(time.monotonic() + 5)

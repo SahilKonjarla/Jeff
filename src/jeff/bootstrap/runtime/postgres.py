@@ -1,4 +1,9 @@
-"""Explicit project-only PostgreSQL startup, isolated from normal SQLite state."""
+"""Compose the native PostgreSQL runtime and its opt-in M05 capabilities.
+
+Use the existing writer for project, execution, service, and terminal state.
+Startup opens the selected database without migrating it or falling back to
+legacy SQLite state.
+"""
 
 import asyncio
 import json

@@ -255,7 +255,11 @@ def append_service_event_transaction(
     connection: "Connection", attempt: ServiceAttempt, event: ServiceEvent, owner: UUID,
     confirmed: set[UUID], *, allow_intent: bool,
 ) -> None:
-    """Validate and append facts under the caller's single writer transaction."""
+    """Append a phase and advance its claim in the same writer transaction.
+
+    The in-memory confirmation set gates updates; a matching database row is
+    not enough to resume after restart. The phase-schema checks never run DDL.
+    """
     if attempt.worker_instance_id != owner or attempt.claim_id not in confirmed:
         raise ReviewFault("execution_conflict")
     live = find_service_authority(connection, attempt.claim_id, by_claim=True)

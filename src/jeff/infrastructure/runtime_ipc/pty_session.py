@@ -1,4 +1,8 @@
-"""Authenticated one-request exchange for an already-owned PTY, not a launch API."""
+"""Typed terminal review, start, and attachment messages for authenticated IPC.
+
+Review and start are separate exchanges. Attachment traffic goes only to the
+original daemon, job, and session; it cannot start or recover a terminal.
+"""
 
 import time
 from typing import Annotated, Literal, Protocol, Self

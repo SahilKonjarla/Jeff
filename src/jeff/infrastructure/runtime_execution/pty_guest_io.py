@@ -1,4 +1,4 @@
-"""Internal admission and descriptor events for the proposed guest PTY guard."""
+"""Prototype guest descriptor loop and the handoff facts shared with the controller."""
 
 import errno
 import fcntl

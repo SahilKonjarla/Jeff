@@ -88,7 +88,12 @@ def open_reviewed_native_pty(
     *,
     deadline: float,
 ) -> LaunchedPtyLifetime:
-    """Run on the reserved worker only. A failure after claim is not a refusal."""
+    """Bind a fresh claim to the installed bundle and reviewed launch context.
+
+    Run on the reserved worker only. Legacy reviews with no launch context can
+    still be inspected, but cannot authorize a child. Failures after a fresh
+    claim must not be reported as a clean prelaunch refusal.
+    """
 
     def request(kind: Literal["show", "claim"]) -> PtyAuthorityOperation:
         return PtyAuthorityOperation(

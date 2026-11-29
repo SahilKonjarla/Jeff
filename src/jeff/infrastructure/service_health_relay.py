@@ -158,6 +158,7 @@ class LoopbackServiceRelays:
             return endpoint
 
     def check_readiness(self, endpoint: HealthRelayEndpoint, deadline: float) -> bool:
+        """Verify HTTP 200 through the still-owned relay, not merely an open port."""
         if endpoint.owner_instance_id != self._owner:
             return False
         with self._lock:

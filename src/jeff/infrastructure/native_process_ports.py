@@ -149,6 +149,7 @@ def _scoped_listeners(uid: int, deadline: float) -> set[tuple[int, int]]:
 
 
 def _observe(pid: int, port: int, uid: int, deadline: float) -> Path:
+    # Bracket the cwd and listener observations to reject evidence from a reused PID.
     before = _start(pid, uid, deadline)
     directory = _query_cwd(pid, deadline)
     code, data = _query(

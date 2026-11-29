@@ -1,4 +1,8 @@
-"""Compose the interactive guest startup; no key delivery or live launcher is enabled."""
+"""Prototype Python guest startup composition, not the packaged ARM64 entry.
+
+Kept as feasibility code. The deployed guest starts the pinned Linux child
+artifact and uses the fixed bootstrap exchange on the original capture.
+"""
 
 from collections.abc import Callable
 from threading import get_ident

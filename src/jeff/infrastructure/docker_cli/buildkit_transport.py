@@ -1,4 +1,7 @@
-"""Pinned Docker transport for a pre-provisioned, single-build offline worker."""
+"""OCI layout parsing and transport for the unwired same-engine build prototype.
+
+The qualified VM path reuses the layout parser, not the Docker worker.
+"""
 
 import hashlib
 import io

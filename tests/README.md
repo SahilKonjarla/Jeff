@@ -2,7 +2,9 @@
 
 ## Current coverage map and execution boundary
 
-M03 and M04 are accepted with separate source, installed, native and operator evidence. Current wire14/DB12/settings4 guarded opt-in/default2. M04’s 83 focused source tests are distinct from the installed-wheel three-job Docker workflow and manual CLI check. SQLite-owner reopen tests do not prove forced native interruption. No full-suite or M04 CI pass is implied. See [verification scope](../README.md#verification-scope).
+M03 and M04 are accepted with separate source, installed, native and operator evidence. Accepted M04 used wire14/SQLite DB12/settings4 guarded opt-in/default2. Normal startup now uses PostgreSQL schema 1; DB12 remains legacy evidence/import format. M04’s 83 focused source tests are distinct from the installed-wheel three-job Docker workflow and manual CLI check. SQLite-owner reopen tests do not prove forced native interruption. No full-suite or M04 CI pass is implied. See [verification scope](../README.md#verification-scope).
+
+M05 coverage includes service/VM adapter and journal fakes, PTY codecs and captured-I/O tests, and separate live disposable proofs. The final native-binding selection was 238 focused tests; a distinct operator smoke verified the bound cwd/environment and durable exit 0. Live closeout covered collision refusal, a 503 without false readiness, and service/relay behavior across interruption. These are not a new full-suite or hosted-CI result, a normal PostgreSQL migration, or desktop evidence.
 
 Grouped test packages now have local READMEs for purpose, fixture ownership and real-versus-synthetic boundaries. Select approved finite cases in a private arena outside every Git ancestor; native/fault/provider setup needs its own authority. Do not run or reset consumed historical commands below. Root development commands are documentation, not test permission.
 

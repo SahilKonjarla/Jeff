@@ -1,4 +1,8 @@
-"""Slice 3 service manifests and journal facts, never mutation authority."""
+"""Exact service review manifests and durable lifecycle facts.
+
+Resource IDs and journal rows describe past effects, not authority to adopt,
+mutate, or replay them. Only the worker's fresh claim authorizes work.
+"""
 
 from pathlib import Path
 from typing import Annotated, Literal, Self

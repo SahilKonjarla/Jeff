@@ -1,4 +1,9 @@
-"""Fixed ARM64 guest adapter for the private PTY worker; no public activation."""
+"""Fixed ARM64 guest adapter used behind the reviewed terminal worker.
+
+The packaged guest files are pinned by byte digest in guard_artifacts.py.
+Changing comments in those files still requires rebuilding and requalifying
+those artifacts; use the runtime execution README for guest design notes.
+"""
 
 import os
 import stat

@@ -1,4 +1,8 @@
-"""Fixed BuildKit driver for a pre-provisioned, isolated local worker."""
+"""Build argument helpers and an unwired same-engine worker prototype.
+
+Production reuses the fixed build arguments in vm_buildkit.py, not this
+module's worker. The qualified isolation boundary is the dedicated VM.
+"""
 
 import hashlib
 import re

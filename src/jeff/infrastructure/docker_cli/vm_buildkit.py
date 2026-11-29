@@ -222,6 +222,7 @@ def _stage(
 
 
 def _boot(directory: Path, end: float) -> None:
+    """Run the pinned guest with a serial log and an output disk, not a host share."""
     console = directory / "console.log"
     _budget(end)
     # Deliberately no virtio-net, virtio-fs, vsock, REST endpoint or host device.
@@ -449,6 +450,7 @@ class VerifiedVMBuildKit:
         return self._build_vm(action, context, base, deadline)
 
     def _export_base(self, action: ServiceBuild, deadline: float) -> bytes:
+        """Export the exact cached OCI graph without granting the VM Docker access."""
         endpoint = action.target.endpoint
         self._cli.check()
         anchor = self._cli._socket(endpoint)

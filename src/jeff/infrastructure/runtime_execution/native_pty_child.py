@@ -68,6 +68,7 @@ class NativePtyChild:
     def start(
         self, manifest: NativePtyManifest, job: UUID, claim: UUID, *, deadline: float
     ) -> None:
+        """Spawn only the reviewed helper with the exact cwd and environment."""
         if self._attempted or get_ident() != self._worker:
             raise NativePtyFault("Native terminal launch is unavailable; do not replay.")
         self._attempted = True
@@ -131,6 +132,7 @@ class NativePtyChild:
                 self._master = None
 
     def cancel(self, *, deadline: float) -> TerminalEnd:
+        """Signal the retained child only; a journaled PID is never a handle."""
         unknown = TerminalEnd("unknown")
         child, bound = self._process, self._bound
         if get_ident() != self._worker or self._stopping or child is None or bound is None:

@@ -1,4 +1,4 @@
-"""Interactive child setup order; only a future qualified guest guard supplies effects."""
+"""Prototype Python child setup order, not the shipped Linux child artifact."""
 
 from typing import Never, Protocol
 from uuid import UUID
