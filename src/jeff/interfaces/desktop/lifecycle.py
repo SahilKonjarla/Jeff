@@ -9,6 +9,8 @@ from jeff.application.projects import Failure
 from jeff.application.runtime import ControlFault, ControlSuccess, RuntimeControl, control_failure
 
 from .session import ProjectAnswer
+from .voice_shortcut import DEFAULT_SHORTCUT, Shortcut
+from .voice_shortcut_settings import ShortcutSettings
 
 
 def lifecycle_result(
@@ -48,6 +50,7 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
         self.allow_start = False
         self.allow_stop = False
         self.quitting = False
+        self.shortcut = DEFAULT_SHORTCUT
         self.row = QtWidgets.QHBoxLayout()
         self.start_button = QtWidgets.QPushButton("Start Jeff…")
         self.stop_button = QtWidgets.QPushButton("Stop Jeff…")
@@ -158,8 +161,7 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
         quiet.setChecked(self.quiet.isChecked())
         quiet.toggled.connect(self.quiet.setChecked)
         layout.addWidget(quiet)
-        voice = QtWidgets.QCheckBox("Hold to talk (not available until M07)")
-        voice.setEnabled(False)
+        voice = ShortcutSettings(self.shortcut, self._select_shortcut)
         layout.addWidget(voice)
         layout.addWidget(
             QtWidgets.QLabel("Database and execution settings are managed outside the desktop.")
@@ -167,7 +169,14 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
         done = QtWidgets.QPushButton("Done")
         done.clicked.connect(dialog.accept)
         layout.addWidget(done)
-        dialog.exec()
+        try:
+            dialog.exec()
+        finally:
+            voice.stop_test()
+            dialog.deleteLater()
+
+    def _select_shortcut(self, shortcut: Shortcut) -> None:
+        self.shortcut = shortcut
 
     @staticmethod
     def _modal_open() -> bool:

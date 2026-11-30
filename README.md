@@ -1,6 +1,6 @@
 # Jeff
 
-Local, human-supervised developer assistant for **macOS**. Accepted work covers authenticated daemon lifecycle, project/Git questions, durable history, approved Docker and pytest jobs, and the fixed M05 service and terminal fixtures. M05 includes owned service control, an offline image build, and bounded container and native macOS terminals. M06 adds an optional macOS desktop for the same daemon, accepted within the recorded macOS fixture scope. Voice, models, and Pi/MCP/SSH integration have not started.
+Local, human-supervised developer assistant for **macOS**. Accepted work covers authenticated daemon lifecycle, project/Git questions, durable history, approved Docker and pytest jobs, and the fixed M05 service and terminal fixtures. M05 includes owned service control, an offline image build, and bounded container and native macOS terminals. M06 adds an optional macOS desktop for the same daemon, accepted within the recorded macOS fixture scope. M07 voice work has started, but desktop audio remains disabled. Models and Pi/MCP/SSH integration have not started.
 
 Docker is the backend for explicitly declared application jobs, not a replacement for the native Jeff daemon or permission to containerize development checks. Linux Jeff client/runtime compatibility is out of scope. [Source map](src/README.md), [CLI contract and uncertainty guidance](src/jeff/interfaces/README.md), [test map](tests/README.md).
 
@@ -73,8 +73,10 @@ restart. Pending review controls are not restored automatically. The window and
 macOS menu bar provide explicit **Start Jeff…**, **Stop Jeff…**, project selection,
 and quiet mode. Start prompts for the PostgreSQL password and passes it through
 Jeff’s existing startup pipe without saving it. **Settings…** has session quiet
-mode and disabled hold-to-talk controls; daemon and execution configuration are
-managed outside the desktop. The menu bar uses the monochrome Jeff
+mode and a no-audio shortcut test. The default is **Control+Shift+Space**;
+apply another chord or reset it in Settings. The test temporarily registers
+only that chord; normal hold-to-talk capture is still disabled. Daemon and
+execution configuration are managed outside the desktop. The menu bar uses the monochrome Jeff
 speech-bubble icon. If the tray is available, closing the window hides it;
 reopen it from the tray. Without the tray, the window's controls remain
 available and closing it exits only the desktop. Quitting the desktop never
