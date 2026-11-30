@@ -38,6 +38,7 @@ class Observation:
     can_propose: bool = False
     daemon_id: UUID | None = None
     project_id: UUID | None = None
+    stopped: bool = False
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,9 @@ class ConsoleSession:
         data = status.data
         if not data.control_ready or data.identity is None:
             return Observation(
-                False, f"Disconnected — daemon {data.state}. Start Jeff in the CLI, then refresh."
+                False,
+                f"Disconnected — daemon {data.state}.",
+                stopped=data.state == "stopped",
             )
         ready = data.application_ready and "ask.branch" in data.available_operations
         suffix = "" if ready else " — Git questions are not ready"

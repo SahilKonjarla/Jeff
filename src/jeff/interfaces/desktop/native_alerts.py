@@ -9,7 +9,7 @@ class NativeAlerts:
     def __init__(self, parent: QtWidgets.QWidget) -> None:
         self.tray = QtWidgets.QSystemTrayIcon(parent)
         self.available = self.tray.isSystemTrayAvailable() and self.tray.supportsMessages()
-        if self.available:
+        if self.tray.isSystemTrayAvailable():
             icon = parent.style().standardIcon(
                 QtWidgets.QStyle.StandardPixmap.SP_MessageBoxInformation
             )

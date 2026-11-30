@@ -67,8 +67,13 @@ without clearing the inbox. Old alerts are not replayed when opening the
 console or leaving quiet mode. If native alerts are unavailable, use the inbox.
 The console checks the daemon periodically. It labels old results stale and
 revalidates the selected project before enabling actions after a disconnect or
-restart. Pending review controls are not restored automatically. Menu-bar
-controls are not in this preview.
+restart. Pending review controls are not restored automatically. The window and
+macOS menu bar provide explicit **Start Jeff…**, **Stop Jeff…**, project selection,
+and quiet mode. Start prompts for the PostgreSQL password and passes it through
+Jeff’s existing startup pipe without saving it. **Settings…** has session quiet
+mode and disabled hold-to-talk controls; daemon and execution configuration are
+managed outside the desktop. If the tray is available, closing the window hides
+it; reopen it from the tray. Quitting the desktop never stops the daemon.
 
 ## Pytest jobs (M04)
 

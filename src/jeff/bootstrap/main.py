@@ -5,6 +5,8 @@ import time
 from uuid import UUID
 
 from jeff.application.execution.pty_terminal import TerminalAttachment
+from jeff.application.projects import Failure
+from jeff.application.runtime import ControlSuccess
 from jeff.bootstrap import runtime as _runtime
 from jeff.bootstrap.runtime import (
     create_cancellation_client,
@@ -53,6 +55,10 @@ def _review_terminal(instance: UUID, payload: bytes) -> dict[str, object]:
     return client.pty_review(request, deadline=time.monotonic() + 6).model_dump(mode="json")
 
 
+def _start_desktop_runtime(password: str) -> ControlSuccess | Failure:
+    return _runtime.RuntimeController(_runtime._selected_layout()).start_with_password(password)
+
+
 def _open_desktop() -> int:
     if sys.platform != "darwin":
         print("Jeff desktop is supported on macOS.", file=sys.stderr)
@@ -68,7 +74,10 @@ def _open_desktop() -> int:
         )
         return 1
     return open_console(
-        create_project_client, create_runtime_controller, create_fresh_execution_client
+        create_project_client,
+        create_runtime_controller,
+        create_fresh_execution_client,
+        _start_desktop_runtime,
     )
 
 

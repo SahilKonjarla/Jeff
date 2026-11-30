@@ -9,9 +9,11 @@ from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ig
 
 from jeff.application.dispatch import ProjectClient
 from jeff.application.execution import FreshExecutionClient
-from jeff.application.runtime import RuntimeControl
+from jeff.application.projects import Failure
+from jeff.application.runtime import ControlSuccess, RuntimeControl
 
 from .inbox_window import show_inbox
+from .lifecycle import DesktopControls
 from .log_follow import LogFollow
 from .log_window import show_job_logs
 from .notification_poll import NotificationPoll
@@ -30,8 +32,13 @@ from .session import (
 class ConsoleWindow:
     """Render one manually selected project and allow one in-flight client call."""
 
-    def __init__(self, session: ConsoleSession) -> None:
+    def __init__(
+        self,
+        session: ConsoleSession,
+        start_runtime: Callable[[str], ControlSuccess | Failure] | None = None,
+    ) -> None:
         self.session = session
+        self.daemon_stopped = False
         self.project: Path | None = None
         self.connected = False
         self.daemon_id: UUID | None = None
@@ -102,6 +109,16 @@ class ConsoleWindow:
             lambda: self.project if self.connected and self.project_id is not None else None,
         )
         layout.addWidget(self.notification_poll.quiet)
+        self.lifecycle = DesktopControls(
+            self.window,
+            self.notification_poll.alerts.tray,
+            self.notification_poll.quiet,
+            start_runtime,
+            self.session.control,
+            self.submit,
+            self.choose_project,
+        )
+        layout.addLayout(self.lifecycle.row)
         self.stale = QtWidgets.QLabel(
             "Stale — these results were not refreshed on this connection."
         )
@@ -132,6 +149,11 @@ class ConsoleWindow:
         idle = self.pending is None
         self.refresh.setEnabled(idle)
         self.choose.setEnabled(idle)
+        self.lifecycle.sync(
+            idle=idle,
+            stopped=self.daemon_stopped,
+            running=self.daemon_id is not None and not self.daemon_stopped,
+        )
         project_ready = idle and self.connected and self.project_id is not None
         self.ask.setEnabled(project_ready)
         self.review_proposal.setEnabled(
@@ -163,6 +185,8 @@ class ConsoleWindow:
             )
 
     def choose_project(self) -> None:
+        if self.pending is not None:
+            return
         chosen = QtWidgets.QFileDialog.getExistingDirectory(
             self.window, "Choose registered project"
         )
@@ -179,6 +203,7 @@ class ConsoleWindow:
 
     def mark_connection_stale(self) -> None:
         self.connected = False
+        self.daemon_stopped = False
         self.daemon_id = None
         self.project_id = None
         self.can_propose = False
@@ -368,6 +393,7 @@ class ConsoleWindow:
         ):
             self.job_target = None
         self.connected = result.connected
+        self.daemon_stopped = result.stopped
         self.daemon_id = result.daemon_id
         self.project_id = result.project_id
         self.can_propose = result.can_propose
@@ -384,9 +410,10 @@ def open_console(
     client: Callable[[], ProjectClient],
     control: Callable[[], RuntimeControl],
     execution: Callable[[], FreshExecutionClient],
+    start_runtime: Callable[[str], ControlSuccess | Failure],
 ) -> int:
     app = QtWidgets.QApplication(["jeff desktop"])
-    console = ConsoleWindow(ConsoleSession(client, control, execution))
+    console = ConsoleWindow(ConsoleSession(client, control, execution), start_runtime)
     console.window.show()
     try:
         return app.exec()
