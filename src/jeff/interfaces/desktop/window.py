@@ -449,6 +449,6 @@ def open_console(
     console = ConsoleWindow(ConsoleSession(client, control, execution), start_runtime)
     console.window.show()
     try:
-        return app.exec()
+        return int(app.exec())
     finally:
         console.dispose()

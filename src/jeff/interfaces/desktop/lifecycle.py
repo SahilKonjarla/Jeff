@@ -109,7 +109,7 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
             self.window.hide()
             event.ignore()
             return True
-        return super().eventFilter(watched, event)
+        return bool(super().eventFilter(watched, event))
 
     def quit_desktop(self) -> None:
         self.quitting = True
