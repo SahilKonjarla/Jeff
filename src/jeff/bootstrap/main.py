@@ -67,7 +67,9 @@ def _open_desktop() -> int:
             file=sys.stderr,
         )
         return 1
-    return open_console(create_project_client, create_runtime_controller)
+    return open_console(
+        create_project_client, create_runtime_controller, create_fresh_execution_client
+    )
 
 
 def main() -> None:

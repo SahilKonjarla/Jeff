@@ -47,8 +47,16 @@ the daemon. Choose the registered project folder, start Jeff separately if
 needed, and use **Refresh connection** and **What branch am I on?**. The result
 shows the project and request IDs. The console uses the same installation
 selection (`JEFF_DATA_DIR` and `JEFF_RUNTIME_DIR`) as the CLI; closing the console
-leaves the daemon alone. This first slice does not include approvals, jobs,
-notifications, or menu-bar controls.
+leaves the daemon alone. With guarded execution enabled, **Request pytest run…**
+previews the `pytest` profile and the two synthetic fixture inputs (`service.py`
+and `test_service.py`). Confirm only after reviewing them as non-secret public
+data. The console creates a pending proposal and shows its approval ID and
+digest. Use **Review proposal…** to inspect the full Docker manifest, then
+explicitly approve or deny that digest, or close without deciding. Neither
+decision starts a job. After a confirmed approval, **Start approved run…**
+submits a separate Start. Use **Refresh job status** to see durable state and
+saved pytest results. If Start is unconfirmed, inspect the job rather than
+retrying. Live logs, notifications, and menu-bar controls are not in this preview.
 
 ## Pytest jobs (M04)
 

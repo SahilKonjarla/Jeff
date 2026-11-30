@@ -1,31 +1,55 @@
-"""Read-only desktop actions using the same application contracts as the CLI."""
+"""Desktop requests using the same application contracts as the CLI."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+from uuid import UUID, uuid4
 
 from jeff.application.dispatch import ProjectCall, ProjectClient
+from jeff.application.execution import (
+    FreshExecutionCall,
+    FreshExecutionClient,
+    FreshExecutionView,
+)
+from jeff.application.execution.pytest_report import PYTEST_RUNNER_ARGV
 from jeff.application.projects import Failure
 from jeff.application.questions import BranchAnswer, QuestionSuccess
 from jeff.application.runtime import ControlFault, RuntimeControl, control_failure
+from jeff.domain.execution import AuthorityState
+
+PYTEST_PROFILE = "pytest"
+PYTEST_INPUTS = ("service.py", "test_service.py")
+ReviewDecision = Literal["approve", "deny"]
+
+
+@dataclass(frozen=True)
+class PendingReview:
+    view: FreshExecutionView
+    daemon_id: UUID
 
 
 @dataclass(frozen=True)
 class Observation:
     connected: bool
     message: str
+    can_propose: bool = False
 
 
 @dataclass(frozen=True)
 class ProjectAnswer:
     message: str
     refresh_needed: bool = False
+    proposal_uncertain: bool = False
+    review: PendingReview | None = None
+    approved_run: PendingReview | None = None
 
 
 @dataclass(frozen=True)
 class ConsoleSession:
     client: Callable[[], ProjectClient]
     control: Callable[[], RuntimeControl]
+    execution: Callable[[], FreshExecutionClient] | None = None
 
     def observe(self) -> Observation:
         """Authenticate through the existing runtime status path; never start Jeff."""
@@ -42,7 +66,252 @@ class ConsoleSession:
             )
         ready = data.application_ready and "ask.branch" in data.available_operations
         suffix = "" if ready else " — Git questions are not ready"
-        return Observation(ready, f"Authenticated daemon: {data.identity.instance_id}{suffix}")
+        can_propose = (
+            ready and self.execution is not None and "execution.v1" in data.available_operations
+        )
+        return Observation(
+            ready, f"Authenticated daemon: {data.identity.instance_id}{suffix}", can_propose
+        )
+
+    def propose_pytest(self, directory: Path) -> ProjectAnswer:
+        """Request review of the fixed fixture inputs; never approve or launch."""
+        if self.execution is None:
+            return ProjectAnswer("Guarded execution is unavailable.")
+        request_id = uuid4()
+        call = FreshExecutionCall(
+            operation="propose",
+            directory=directory,
+            request_id=request_id,
+            profile_name=PYTEST_PROFILE,
+            argv=(*PYTEST_RUNNER_ARGV, request_id.hex),
+            paths=PYTEST_INPUTS,
+        )
+
+        def uncertain() -> ProjectAnswer:
+            return ProjectAnswer(
+                "Proposal outcome is unconfirmed. No retry was sent. Inspect fresh approvals "
+                "with the CLI before making another request.\n\n"
+                f"Request ID: {request_id}",
+                refresh_needed=True,
+                proposal_uncertain=True,
+            )
+
+        try:
+            reply = self.execution().fresh(call)
+        except ControlFault as error:
+            failure = control_failure(error.code)
+            return ProjectAnswer(f"{failure.error.message}\n\nRequest ID: {request_id}", True)
+        except OSError:
+            return uncertain()
+        if reply.request_id != request_id or reply.operation != "propose":
+            return uncertain()
+        if reply.error is not None:
+            refusal = reply.error.error
+            if refusal.code in {"request_outcome_unknown", "execution_unconfirmed"}:
+                return uncertain()
+            return ProjectAnswer(f"{refusal.message}\n\nRequest ID: {request_id}")
+        view = reply.view
+        if (
+            view is None
+            or view.state != AuthorityState.PENDING
+            or reply.identity is None
+            or view.claim_state is not None
+        ):
+            return uncertain()
+        return ProjectAnswer(
+            "Pending approval — nothing was approved or started.\n\n"
+            f"Project: {view.canonical_root}\nProject ID: {view.project_id}\n"
+            f"Approval ID: {view.approval_id}\nManifest digest: {view.manifest_digest}\n"
+            f"Request ID: {request_id}",
+            review=PendingReview(view, reply.identity),
+        )
+
+    def decide(self, review: PendingReview, decision: ReviewDecision) -> ProjectAnswer:
+        """Submit the immutable displayed review once through the daemon's decision gate."""
+        view = review.view
+        if self.execution is None or view.state != AuthorityState.PENDING:
+            return ProjectAnswer("There is no pending review to decide.")
+        call = FreshExecutionCall(
+            operation=decision,
+            directory=view.canonical_root,
+            request_id=uuid4(),
+            approval_id=view.approval_id,
+            reviewed_manifest_digest=view.manifest_digest,
+        )
+        reference = f"Approval ID: {view.approval_id}\nRequest ID: {call.request_id}"
+
+        def uncertain() -> ProjectAnswer:
+            return ProjectAnswer(
+                "Decision outcome is unconfirmed. No retry was sent. "
+                f"Inspect this approval in the CLI before taking another action.\n\n{reference}",
+                refresh_needed=True,
+                proposal_uncertain=True,
+            )
+
+        try:
+            reply = self.execution().fresh(call)
+        except ControlFault as error:
+            failure = control_failure(error.code)
+            return ProjectAnswer(f"{failure.error.message}\n\n{reference}", True)
+        except OSError:
+            return uncertain()
+        if reply.request_id != call.request_id or reply.operation != decision:
+            return uncertain()
+        if reply.error is not None:
+            refusal = reply.error.error
+            if refusal.code in {"request_outcome_unknown", "execution_unconfirmed"}:
+                return uncertain()
+            return ProjectAnswer(f"{refusal.message}\n\n{reference}")
+        decided = reply.view
+        expected = AuthorityState.APPROVED if decision == "approve" else AuthorityState.DENIED
+        if (
+            reply.identity != review.daemon_id
+            or decided is None
+            or decided.approval_id != view.approval_id
+            or decided.manifest_digest != view.manifest_digest
+            or decided.state != expected
+            or decided.claim_state is not None
+        ):
+            return uncertain()
+        return ProjectAnswer(
+            f"{expected.value.title()} — no job was started.\n\n{reference}",
+            approved_run=PendingReview(decided, review.daemon_id)
+            if decision == "approve"
+            else None,
+        )
+
+    def start_run(self, target: PendingReview) -> ProjectAnswer:
+        """Submit Start once; a claim is not evidence of a running container."""
+        view = target.view
+        if self.execution is None or view.state != AuthorityState.APPROVED:
+            return ProjectAnswer("There is no confirmed approval to start.")
+        call = FreshExecutionCall(
+            operation="start",
+            directory=view.canonical_root,
+            request_id=uuid4(),
+            approval_id=view.approval_id,
+            reviewed_manifest_digest=view.manifest_digest,
+        )
+        reference = (
+            f"Approval ID: {view.approval_id}\nJob ID: {view.job_id}\nRequest ID: {call.request_id}"
+        )
+        unknown = ProjectAnswer(
+            "Start outcome is unconfirmed. No retry was sent. Inspect job status.\n\n" + reference,
+            proposal_uncertain=True,
+        )
+        try:
+            reply = self.execution().fresh(call)
+        except (ControlFault, OSError):
+            return unknown
+        if reply.request_id != call.request_id or reply.operation != "start":
+            return unknown
+        if reply.error is not None:
+            refusal = reply.error.error
+            if refusal.code in {"request_outcome_unknown", "execution_unconfirmed"}:
+                return unknown
+            return ProjectAnswer(f"{refusal.message}\n\n{reference}")
+        claim = reply.admission
+        if (
+            claim is None
+            or reply.identity != target.daemon_id
+            or claim.approval_id != view.approval_id
+            or claim.manifest_digest != view.manifest_digest
+            or claim.job_id != view.job_id
+            or claim.project_id != view.project_id
+            or claim.canonical_root != view.canonical_root
+            or claim.replayed
+            or claim.claim_state != "claimed"
+        ):
+            return unknown
+        return ProjectAnswer(
+            "Run claimed — this does not confirm the container started. "
+            "Use Refresh job status.\n\n" + reference
+        )
+
+    def inspect_run(self, target: PendingReview) -> ProjectAnswer:
+        """Read durable facts and any saved pytest report; never issue a mutation."""
+        view = target.view
+        reference = f"Approval ID: {view.approval_id}\nJob ID: {view.job_id}"
+        if self.execution is None:
+            return ProjectAnswer("Guarded execution inspection is unavailable.")
+        call = FreshExecutionCall(
+            operation="show",
+            directory=view.canonical_root,
+            request_id=uuid4(),
+            approval_id=view.approval_id,
+        )
+        try:
+            client = self.execution()
+            state = client.fresh(call)
+        except (ControlFault, OSError):
+            return ProjectAnswer(f"Could not inspect the job.\n\n{reference}", True)
+        if state.error is not None:
+            return ProjectAnswer(f"{state.error.error.message}\n\n{reference}")
+        if (
+            state.view is None
+            or state.view.job_id != view.job_id
+            or state.view.approval_id != view.approval_id
+            or state.view.project_id != view.project_id
+            or state.view.canonical_root != view.canonical_root
+            or state.view.manifest_digest != view.manifest_digest
+        ):
+            return ProjectAnswer(f"Job identity could not be confirmed.\n\n{reference}")
+        facts = [
+            f"Approval state: {state.view.state.value}",
+            f"Claim state: {state.view.claim_state or 'not claimed'}",
+            f"Execution phase: {state.execution_phase or 'not reported'}",
+            f"Completion: {state.completion_state or 'not reported'}",
+            reference,
+        ]
+        if state.stop is not None:
+            facts.extend(
+                (
+                    f"Stop outcome: {state.stop.outcome or 'unconfirmed'}",
+                    f"Cleanup verified: {state.stop.cleanup_verified}",
+                )
+            )
+        completion = state.completion
+        if completion is None:
+            return ProjectAnswer("\n".join(facts))
+        facts.extend(
+            (
+                f"Disposition: {completion.disposition}",
+                f"Exit code: {completion.outcome.exit_code}",
+                f"Cleanup verified: {completion.outcome.cleanup_verified}",
+            )
+        )
+        if completion.disposition != "completed" or completion.payload_state != "retained":
+            facts.append(f"Saved report not available (payload: {completion.payload_state}).")
+            return ProjectAnswer("\n".join(facts))
+        try:
+            results = client.fresh(
+                FreshExecutionCall(
+                    operation="tests.results",
+                    directory=view.canonical_root,
+                    request_id=uuid4(),
+                    job_id=view.job_id,
+                )
+            )
+        except (ControlFault, OSError):
+            facts.append("Could not read the saved pytest report.")
+            return ProjectAnswer("\n".join(facts))
+        if (
+            results.view is None
+            or results.view.job_id != view.job_id
+            or results.view.manifest_digest != view.manifest_digest
+        ):
+            facts.append("Could not confirm the saved pytest report.")
+        elif results.pytest_result is None:
+            facts.append("No saved pytest report was returned.")
+        elif (report := results.pytest_result.report) is None:
+            facts.append(f"Saved pytest report: {results.pytest_result.status}")
+        else:
+            facts.append(f"Pytest: {report.passed} passed, {report.failed} failed")
+            for failure in report.failures:
+                facts.append(
+                    f"{failure.node_id} ({failure.path}:{failure.line})\n{failure.excerpt}"
+                )
+        return ProjectAnswer("\n".join(facts))
 
     def branch(self, directory: Path) -> ProjectAnswer:
         call = ProjectCall(operation="ask", directory=directory, question="what branch am I on?")
