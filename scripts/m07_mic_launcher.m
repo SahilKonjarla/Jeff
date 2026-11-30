@@ -1,0 +1,52 @@
+// Local probe launcher: start Python in this process, not via a shell or exec.
+#import <AVFoundation/AVFoundation.h>
+#import <Foundation/Foundation.h>
+#include <dlfcn.h>
+#include <stdbool.h>
+#include <stdio.h>
+
+static bool probe_identity(void) {
+    NSBundle *bundle = NSBundle.mainBundle;
+    return [bundle.bundleIdentifier isEqualToString:@JEFF_BUNDLE_ID] &&
+           [bundle.infoDictionary[@"NSMicrophoneUsageDescription"] length] > 0;
+}
+
+__attribute__((visibility("default"))) int JeffMicProbeRequest(void) {
+    static bool requested = false;
+    if (!NSThread.isMainThread || !probe_identity() || requested ||
+        [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] !=
+            AVAuthorizationStatusNotDetermined) {
+        return 0;
+    }
+    requested = true;
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
+                            completionHandler:^(__unused BOOL granted) {}];
+    return 1;
+}
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        if (!probe_identity()) {
+            fputs("Missing dedicated M07 probe bundle identity.\n", stderr);
+            return 1;
+        }
+        void *python = dlopen(JEFF_PY_LIBRARY, RTLD_NOW | RTLD_GLOBAL);
+        if (!python) {
+            fprintf(stderr, "Could not load local Python: %s\n", dlerror());
+            return 1;
+        }
+        int (*run)(int, char **) = dlsym(python, "Py_BytesMain");
+        if (!run) {
+            fputs("Could not resolve Python launcher entry point.\n", stderr);
+            return 1;
+        }
+        char *args[] = {JEFF_PY_EXECUTABLE, "-I", "-B", "-c", JEFF_PY_ENTRY, NULL, NULL, NULL};
+        // The proof app accepts exactly two operator-provided installation paths.
+        if (argc == 3) {
+            args[5] = argv[1];
+            args[6] = argv[2];
+            return run(7, args);
+        }
+        return run(5, args);
+    }
+}

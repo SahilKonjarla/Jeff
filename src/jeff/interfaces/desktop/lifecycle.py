@@ -43,10 +43,12 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
         control: Callable[[], RuntimeControl],
         submit: Callable[[Callable[[], ProjectAnswer]], None],
         choose_project: Callable[[], None],
+        before_settings: Callable[[], None] = lambda: None,
     ) -> None:
         super().__init__(window)
         self.window, self.tray, self.quiet = window, tray, quiet
         self.start_runtime, self.control, self.submit = start_runtime, control, submit
+        self.before_settings = before_settings
         self.allow_start = False
         self.allow_stop = False
         self.quitting = False
@@ -152,6 +154,7 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
     def settings(self) -> None:
         if self._modal_open():
             return
+        self.before_settings()
         self.open_console()
         dialog = QtWidgets.QDialog(self.window)
         dialog.setWindowTitle("Jeff — Desktop settings")

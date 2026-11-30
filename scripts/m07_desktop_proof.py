@@ -1,0 +1,103 @@
+"""Run the real desktop in the local M07 proof bundle, against explicit proof paths."""
+
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+from jeff.interfaces.desktop.mac_audio import MicrophonePermission, diagnose_microphone
+from scripts.m07_mic_check import PermissionGate, _bundle_request
+
+
+def _proof_paths(args: list[str]) -> tuple[Path, Path]:
+    if len(args) != 2:
+        raise ValueError("Pass both M06 proof installation paths with open --args.")
+    data, runtime = (Path(arg) for arg in args)
+    for path in (data, runtime):
+        if not path.is_absolute() or path.resolve(strict=True) != path:
+            raise ValueError("Proof paths must be existing, absolute, canonical directories.")
+        info = path.stat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ValueError("Proof paths must be private directories owned by this user.")
+    if data == runtime:
+        raise ValueError("Pass separate data and runtime paths from the M06 proof setup.")
+    marker = data / "postgresql.json"
+    fd = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_uid != os.geteuid()
+            or info.st_nlink != 1
+            or not 1 <= info.st_size <= 256
+        ):
+            raise ValueError("Invalid proof database marker.")
+        raw = os.read(fd, 257)
+        if len(raw) != info.st_size or json.loads(raw) != {"database": "jeff_cli_proof_testing"}:
+            raise ValueError("This app only attaches to the jeff_cli_proof_testing installation.")
+    finally:
+        os.close(fd)
+    return data, runtime
+
+
+def main() -> int:
+    from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ignore]
+
+    app = QtWidgets.QApplication(["Jeff Desktop Proof"])
+    if app.platformName() != "cocoa":
+        return 1
+    try:
+        data, runtime = _proof_paths(sys.argv[1:])
+        gate = PermissionGate(_bundle_request())
+    except (OSError, ValueError, RuntimeError, AttributeError):
+        QtWidgets.QMessageBox.warning(
+            None,
+            "Jeff Desktop Proof",
+            "Could not verify the proof installation or launcher. Pass both private, absolute "
+            "M06 paths with open --args. The data path must select jeff_cli_proof_testing.",
+        )
+        return 1
+    os.environ["JEFF_DATA_DIR"], os.environ["JEFF_RUNTIME_DIR"] = str(data), str(runtime)
+
+    from jeff.bootstrap.runtime import create_project_client, create_runtime_controller
+    from jeff.interfaces.desktop.session import ConsoleSession
+    from jeff.interfaces.desktop.window import ConsoleWindow
+
+    # Use the actual console and authenticated daemon observation. Do not provide Start or
+    # an execution client: the already-running disposable daemon suffices for this proof.
+    console = ConsoleWindow(ConsoleSession(create_project_client, create_runtime_controller))
+    console.window.setWindowTitle("Jeff Desktop Proof — isolated M07 check")
+    status = QtWidgets.QLabel()
+    request = QtWidgets.QPushButton("Request microphone access")
+    row = QtWidgets.QHBoxLayout()
+    row.addWidget(status, 1)
+    row.addWidget(request)
+    console.workspace.root.insertLayout(0, row)
+    timer = QtCore.QTimer(console.window)
+    timer.setInterval(500)
+
+    def refresh() -> None:
+        permission = diagnose_microphone().permission
+        request.setVisible(gate.can_request(permission))
+        status.setText(f"Desktop proof microphone permission: {permission.value}")
+        if permission is not MicrophonePermission.NOT_DETERMINED:
+            timer.stop()
+
+    def ask_permission() -> None:
+        if gate.request(diagnose_microphone().permission):
+            timer.start()
+            refresh()
+        else:
+            request.setEnabled(False)
+            status.setText("Permission request refused. No capture attempted.")
+
+    request.clicked.connect(ask_permission)
+    timer.timeout.connect(refresh)
+    refresh()
+    console.window.show()
+    try:
+        return int(app.exec())
+    finally:
+        console.dispose()

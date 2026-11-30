@@ -2,6 +2,63 @@
 
 **Status:** M01 demo-project generation implemented. These helpers are not part of the installed Jeff runtime; production imports of `scripts`/`tests` are rejected by architecture checks.
 
+## M07 built-in microphone check (operator only)
+
+Select the MacBook’s built-in microphone in macOS Sound → Input. For the dedicated probe,
+run `.venv/bin/python -m scripts.build_m07_mic_check` from the source root, then open the
+printed `.app` path with `/usr/bin/open` or Finder. The builder signs and verifies the bundle
+locally without launching it. The bundle uses the checkout's Python framework and sources;
+it is not portable and not a production Jeff installer.
+
+If permission is `not_determined`, click **Request microphone access**. Only allow access
+if macOS names **Jeff M07 Mic Check**. Cancel if it names Terminal, Python, or another host.
+Granting access does not arm capture. If denied, the probe does not prompt again. A grant
+can be revoked separately in System Settings → Privacy & Security → Microphone.
+
+The plain `.venv/bin/python -m scripts.m07_mic_check` entry point does not request access.
+Don't grant Terminal broad microphone access as a workaround. Check that the displayed name
+is the built-in microphone before clicking **Arm one microphone check**. The utility pins
+that input for this run and does not switch to another device.
+
+Keep the probe window in front. With **Control+Shift+Space**:
+
+1. Hold briefly, speak, and wait for **Owned Audio Queue readback: running**. Release and check
+   for **released … owned queue disposed; capture OFF**.
+2. Hold quietly for five seconds and keep holding briefly. Look for **no_speech** near five seconds,
+   and confirm there is no second start while still held. Release and freshly press to confirm rearm.
+3. During a noisy hold, note whether **Activity gate triggered** appears; the level check can mistake
+   noise for speech. In a separate hold, speak and keep holding through 30 seconds. Look for
+   **hold_limit … capture OFF**, with no restart before release.
+4. With the app bundle, click **Stop check** during a fresh hold and look for
+   **shutdown … owned queue disposed** and **Check ended** in the window. Closing the
+   window or switching apps also ends the check, but a Finder-launched app has no terminal
+   transcript; don't count an unobserved close result as verified.
+
+The single session ends at its two-minute deadline on the event loop; its clock-gap check disarms on
+resume rather than handling a late press. It is not a hard-real-time watchdog. Running readback and
+synchronous disposal describe Jeff's owned queue, not other apps' microphone use. Treat any
+unconfirmed disposal or shortcut removal as a failed check. Report only the diagnostic lines and
+observations; the probe writes no audio, performs no transcription, and starts no Jeff daemon,
+database, Docker job, or provider call.
+
+## M07 isolated desktop proof (operator only)
+
+With the existing M06 proof daemon already running against `jeff_cli_proof_testing`, build
+with `.venv/bin/python -m scripts.build_m07_mic_check --desktop`. Launch the printed app
+path from the same proof shell, passing the existing absolute, canonical installation paths:
+
+```bash
+/usr/bin/open "/absolute/path/to/Jeff Desktop Proof.app" --args \
+  "$JEFF_DATA_DIR" "$JEFF_RUNTIME_DIR"
+```
+
+The app refuses missing paths or a data directory without the shared proof database marker.
+It uses the actual desktop console without Start or a job execution client. Select
+`examples/sandbox-project`. If prompted, allow microphone access only when the requester
+is **Jeff Desktop Proof**; this grant is distinct from **Jeff M07 Mic Check**. Click
+**Arm hold to talk** separately, then try a short hold/release and check that hiding and reopening the
+console leaves capture disarmed. The ordinary desktop still never requests permission.
+
 ## M04 pytest runner image
 
 `pytest_job_runner.py` is copied into the declared Linux image at

@@ -1,0 +1,234 @@
+"""Desktop wiring for opt-in, capture-only hold-to-talk; no permission requests."""
+
+from collections.abc import Callable
+from time import monotonic, time
+from typing import Protocol
+
+from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ignore]
+
+from .mac_audio import DefaultInputStatus, MicrophonePermission, diagnose_microphone
+from .mac_audio_capture import MicrophoneCapture
+from .mac_hotkey import HotkeyUnavailable
+from .voice_capture import CaptureEvent
+from .voice_shortcut import Shortcut
+from .voice_shortcut_settings import Registration, _register_on_cocoa
+
+_EVENT_GAP_SECONDS = 2.0
+
+
+class Capture(Protocol):
+    @property
+    def capture_may_be_open(self) -> bool: ...
+
+    def press(self) -> CaptureEvent | None: ...
+
+    def release(self) -> CaptureEvent | None: ...
+
+    def poll(self) -> CaptureEvent | None: ...
+
+    def shutdown(self) -> CaptureEvent | None: ...
+
+
+def _input_problem() -> str | None:
+    result = diagnose_microphone()
+    if result.permission is not MicrophonePermission.AUTHORIZED:
+        return f"Microphone permission: {result.permission.value} for this desktop process."
+    if result.input_status is not DefaultInputStatus.AVAILABLE:
+        return f"System Default microphone: {result.input_status.value}."
+    return None
+
+
+class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
+    """Own the registration, timers and one disposable capture controller per arm."""
+
+    def __init__(
+        self,
+        window: QtWidgets.QWidget,
+        shortcut: Callable[[], Shortcut],
+        *,
+        register: Callable[[Shortcut, Callable[[bool], None]], Registration] = _register_on_cocoa,
+        capture: Callable[[], Capture] = MicrophoneCapture,
+        input_problem: Callable[[], str | None] = _input_problem,
+        clock: Callable[[], float] = monotonic,
+        wall: Callable[[], float] = time,
+    ) -> None:
+        super().__init__(window)
+        self._window, self._shortcut, self._register = window, shortcut, register
+        self._capture_factory, self._input_problem = capture, input_problem
+        self._clock, self._wall = clock, wall
+        self._last_poll = self._last_wall = 0.0
+        self._capture: Capture | None = None
+        self._registration: Registration | None = None
+        self._ready = self._blocked = self._disposed = False
+        self._generation = 0
+        self._awaiting_running = False
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.status = QtWidgets.QLabel("Mic OFF · Connect and select a project to arm.")
+        self.status.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.status.setWordWrap(True)
+        self.arm_button = QtWidgets.QPushButton("Arm hold to talk")
+        self.disarm_button = QtWidgets.QPushButton("Disarm")
+        layout.addWidget(self.status, 1)
+        layout.addWidget(self.arm_button)
+        layout.addWidget(self.disarm_button)
+        self.arm_button.clicked.connect(self.arm)
+        self.disarm_button.clicked.connect(lambda: self.disarm())
+        self._timer = QtCore.QTimer(self)
+        self._timer.setInterval(100)
+        self._timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
+        self._timer.timeout.connect(self.poll)
+        window.installEventFilter(self)
+        app = QtWidgets.QApplication.instance()
+        if isinstance(app, QtWidgets.QApplication):
+            app.applicationStateChanged.connect(self._app_state)
+            app.aboutToQuit.connect(self.dispose)
+        self._sync()
+
+    def set_ready(self, ready: bool) -> None:
+        if self._ready == ready:
+            return
+        self._ready = ready
+        if not ready:
+            self.disarm("Connect and select a project to arm.")
+        elif self._registration is None and not self._blocked:
+            self.status.setText("Mic OFF · Arm hold to talk to register the shortcut.")
+        self._sync()
+
+    def _sync(self) -> None:
+        armed = self._registration is not None
+        self.arm_button.setEnabled(self._ready and not (armed or self._blocked or self._disposed))
+        self.disarm_button.setEnabled(armed)
+
+    def arm(self) -> None:
+        if (
+            not self.arm_button.isEnabled()
+            or not self._window.isVisible()
+            or QtWidgets.QApplication.activeModalWidget() is not None
+        ):
+            return
+        problem = self._input_problem()
+        if problem is not None:
+            self.status.setText(f"Mic OFF · {problem}")
+            return
+        chord = self._shortcut()
+        capture = self._capture_factory()
+        self._generation += 1
+        generation = self._generation
+
+        def schedule(pressed: bool) -> None:
+            QtCore.QTimer.singleShot(0, self, lambda: self._edge(generation, pressed))
+
+        try:
+            self._registration = self._register(chord, schedule)
+        except HotkeyUnavailable as error:
+            self.status.setText(f"Mic OFF · {error}")
+            return
+        self._capture = capture
+        self._last_poll, self._last_wall = self._clock(), self._wall()
+        self.status.setText(f"Mic OFF · Armed: hold {chord.label}. Audio is discarded.")
+        self._timer.start()
+        self._sync()
+
+    def _check_loop(self) -> bool:
+        now, wall = self._clock(), self._wall()
+        if not (
+            0 <= now - self._last_poll <= _EVENT_GAP_SECONDS
+            and 0 <= wall - self._last_wall <= _EVENT_GAP_SECONDS
+            and self._window.isVisible()
+            and self._ready
+            and QtWidgets.QApplication.activeModalWidget() is None
+        ):
+            self.disarm("Desktop capture context changed. Arm again to use the mic.")
+            return False
+        self._last_poll, self._last_wall = now, wall
+        return True
+
+    def _edge(self, generation: int, pressed: bool) -> None:
+        capture = self._capture
+        if generation != self._generation or capture is None or not self._check_loop():
+            return
+        self._drive(capture.press if pressed else capture.release)
+
+    def poll(self) -> None:
+        capture = self._capture
+        if self._registration is not None and capture is not None and self._check_loop():
+            self._drive(capture.poll, checking_running=True)
+
+    def _drive(
+        self, action: Callable[[], CaptureEvent | None], *, checking_running: bool = False
+    ) -> None:
+        try:
+            event = action()
+        except Exception:
+            self.disarm("Capture check failed. Arm again to retry.")
+            return
+        if event is CaptureEvent.CLOSE_UNCONFIRMED:
+            self._blocked = True
+            self.disarm()
+        elif event is CaptureEvent.OPENED:
+            self._awaiting_running = True
+            self.status.setText("Mic STARTING · Release the shortcut to stop.")
+        elif event is not None:
+            self._awaiting_running = False
+            messages = {
+                CaptureEvent.RELEASED: "Released. Ready for a fresh press.",
+                CaptureEvent.NO_SPEECH: "No activity. Release before pressing again.",
+                CaptureEvent.HOLD_LIMIT: "Hold limit reached. Release before pressing again.",
+                CaptureEvent.OWNERSHIP_LOST: "Input or permission changed. Release before retrying.",
+                CaptureEvent.OPEN_FAILED: "Could not open System Default input. Release before retrying.",
+            }
+            self.status.setText(f"Mic OFF · {messages.get(event, 'Capture stopped.')}")
+        elif checking_running and self._awaiting_running:
+            self._awaiting_running = False
+            self.status.setText("Mic CAPTURING · Release the shortcut to stop.")
+
+    def disarm(self, reason: str = "Disarmed.") -> None:
+        self._generation += 1
+        self._awaiting_running = False
+        self._timer.stop()
+        registration, self._registration = self._registration, None
+        capture = self._capture
+        closure_failed = False
+        if capture is not None:
+            try:
+                capture.shutdown()
+            except Exception:
+                closure_failed = True
+            closure_failed = closure_failed or capture.capture_may_be_open
+            if not closure_failed:
+                self._capture = None
+        if registration is not None:
+            try:
+                registration.close()
+            except HotkeyUnavailable:
+                self._blocked = True
+        if closure_failed or self._blocked:
+            self._blocked = True
+            self.status.setText("Capture or shortcut cleanup unconfirmed. Quit Jeff desktop.")
+        else:
+            self.status.setText(f"Mic OFF · {reason}")
+        self._sync()
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        if watched is self._window:
+            if event.type() in (QtCore.QEvent.Type.Hide, QtCore.QEvent.Type.Close):
+                self.disarm("Console closed or hidden.")
+            elif event.type() == QtCore.QEvent.Type.WindowDeactivate:
+                self._disarm_if_capturing()
+        return False
+
+    def _disarm_if_capturing(self) -> None:
+        if self._capture is not None and self._capture.capture_may_be_open:
+            self.disarm("Focus changed during capture. Arm again to use the mic.")
+
+    def _app_state(self, state: QtCore.Qt.ApplicationState) -> None:
+        if state == QtCore.Qt.ApplicationState.ApplicationSuspended:
+            self.disarm("Desktop suspended.")
+        elif state != QtCore.Qt.ApplicationState.ApplicationActive:
+            self._disarm_if_capturing()
+
+    def dispose(self) -> None:
+        self._disposed = True
+        self.disarm("Desktop quitting.")
+        self._window.removeEventFilter(self)

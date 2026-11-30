@@ -15,6 +15,14 @@ class CaptureStream(Protocol):
         ...
 
 
+class CaptureStartUnconfirmed(Exception):
+    """A failed start left an owned stream whose closure could not be confirmed."""
+
+    def __init__(self, stream: CaptureStream) -> None:
+        super().__init__("Capture startup cleanup unconfirmed")
+        self.stream = stream
+
+
 class CaptureEvent(Enum):
     OPENED = "opened"
     RELEASED = "released"
@@ -32,7 +40,8 @@ class HoldToTalk:
     The adapter supplies trusted key edges, ticks at the next deadline, and reports
     ownership changes. Pass the supplied capture ID back with speech callbacks so
     an old callback cannot affect a new hold. An open that raises must roll back
-    any partial acquisition; neither open nor close may reenter the controller.
+    any partial acquisition or raise CaptureStartUnconfirmed with the owned
+    handle; neither open nor close may reenter the controller.
     """
 
     def __init__(
@@ -75,6 +84,10 @@ class HoldToTalk:
         self._generation += 1
         try:
             self._stream = self._open_stream(self._generation)
+        except CaptureStartUnconfirmed as error:
+            self._stream = error.stream
+            self._close_unconfirmed = True
+            return CaptureEvent.CLOSE_UNCONFIRMED
         except Exception:
             return CaptureEvent.OPEN_FAILED
         return self.tick() or CaptureEvent.OPENED

@@ -35,7 +35,7 @@ class ShortcutSettings(QtWidgets.QGroupBox):  # type: ignore[misc,unused-ignore]
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], float] = time,
     ) -> None:
-        super().__init__("Hold to talk — microphone disabled")
+        super().__init__("Hold-to-talk shortcut — test never opens the microphone")
         self._current, self._select, self._register = current, select, register
         self._clock, self._wall_clock = clock, wall_clock
         self._registration: Registration | None = None

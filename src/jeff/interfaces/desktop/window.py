@@ -28,6 +28,7 @@ from .session import (
     PendingReview,
     ProjectAnswer,
 )
+from .voice_controls import VoiceControls
 from .workspace import Workspace
 
 
@@ -104,6 +105,8 @@ class ConsoleWindow:
             lambda: self.project if self.connected and self.project_id is not None else None,
         )
         layout.addWidget(self.notification_poll.quiet)
+        self.voice = VoiceControls(self.window, lambda: self.lifecycle.shortcut)
+        self.workspace.console.addWidget(self.voice)
         self.lifecycle = DesktopControls(
             self.window,
             self.notification_poll.alerts.tray,
@@ -112,6 +115,7 @@ class ConsoleWindow:
             self.session.control,
             self.submit,
             self.choose_project,
+            lambda: self.voice.disarm("Voice settings opened. Arm again to use the mic."),
         )
         layout.addLayout(self.lifecycle.row)
         self.stale = QtWidgets.QLabel(
@@ -166,7 +170,9 @@ class ConsoleWindow:
             stopped=self.daemon_stopped,
             running=self.daemon_id is not None and not self.daemon_stopped,
         )
-        project_ready = idle and self.connected and self.project_id is not None
+        voice_ready = self.connected and self.project_id is not None
+        self.voice.set_ready(voice_ready)
+        project_ready = idle and voice_ready
         self.ask.setEnabled(project_ready)
         self.review_proposal.setEnabled(
             project_ready and self.can_propose and self.review is not None
@@ -218,6 +224,7 @@ class ConsoleWindow:
 
     def mark_connection_stale(self) -> None:
         """Keep prior text labeled stale, but drop controls tied to the old connection."""
+        self.voice.set_ready(False)
         self.connected = False
         self.daemon_stopped = False
         self.daemon_id = None
@@ -429,6 +436,7 @@ class ConsoleWindow:
         self.connection.setText(result.message)
 
     def dispose(self) -> None:
+        self.voice.dispose()
         self.health_timer.stop()
         self.timer.stop()
         self.notification_poll.close()
