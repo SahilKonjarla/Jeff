@@ -14,6 +14,7 @@ from .session import ProjectAnswer
 def lifecycle_result(
     action: Literal["start", "stop"], call: Callable[[], ControlSuccess | Failure]
 ) -> ProjectAnswer:
+    """Translate one lifecycle result without turning uncertainty into another attempt."""
     try:
         result = call()
     except ControlFault as error:
@@ -104,6 +105,7 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
             and event.type() == QtCore.QEvent.Type.Close
             and not self.quitting
         ):
+            # The menu can reopen a hidden console. Without a tray this filter isn't installed.
             self.window.hide()
             event.ignore()
             return True
@@ -127,6 +129,7 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
             inputMethodHints=QtCore.Qt.InputMethodHint.ImhSensitiveData,
         )
         if accepted and password and self.allow_start:
+            # Only this worker call holds the password; the GUI does not save or echo it.
             self.submit(lambda: lifecycle_result("start", lambda: start_runtime(password)))
 
     def stop(self) -> None:

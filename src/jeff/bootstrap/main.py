@@ -56,10 +56,12 @@ def _review_terminal(instance: UUID, payload: bytes) -> dict[str, object]:
 
 
 def _start_desktop_runtime(password: str) -> ControlSuccess | Failure:
+    """Bind the masked prompt to the same installation and startup pipe as the CLI."""
     return _runtime.RuntimeController(_runtime._selected_layout()).start_with_password(password)
 
 
 def _open_desktop() -> int:
+    """Import Qt only on desktop launch, preserving CLI-only installs and help."""
     if sys.platform != "darwin":
         print("Jeff desktop is supported on macOS.", file=sys.stderr)
         return 1

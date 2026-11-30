@@ -60,6 +60,7 @@ def test_all_command_help_remains_lazy(path: list[str]) -> None:
 
 
 def test_desktop_invokes_only_the_desktop_factory() -> None:
+    """Desktop command wiring must not eagerly construct unrelated CLI clients."""
     app = create_app(forbidden, forbidden, desktop=lambda: 17)
     result = CliRunner().invoke(app, ["desktop"])
     assert result.exit_code == 17

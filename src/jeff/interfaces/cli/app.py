@@ -73,6 +73,7 @@ def create_app(
             register_terminal_request(app, pty_start)
         if pty_review is not None:
             register_terminal_request(app, pty_review, review=True)
+    # Only bootstrap supplies the optional launcher; Typer help must never invoke it.
     if desktop is not None:
 
         @app.command("desktop")

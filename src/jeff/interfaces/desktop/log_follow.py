@@ -15,6 +15,8 @@ from jeff.application.runtime import ControlFault
 
 @dataclass
 class LogFollow:
+    """Keep a bounded presentation tail and one cursor for a single daemon lifetime."""
+
     target: FreshExecutionView
     daemon_id: UUID | None = None
     cursor: int | None = None
@@ -62,6 +64,7 @@ class LogFollow:
         ):
             self.stop("Log reply could not be confirmed. Reopen to inspect retained output.")
             return
+        # Advance by daemon offsets, not by the local text length after clipping.
         self.daemon_id = reply.identity
         self.dropped |= page.dropped or page.offset > (self.cursor or 0)
         self.cursor = page.next_offset

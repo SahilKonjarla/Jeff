@@ -1,6 +1,6 @@
 # Jeff
 
-Local, human-supervised developer assistant for **macOS**. Accepted work covers authenticated daemon lifecycle, project/Git questions, durable history, approved Docker and pytest jobs, and the fixed M05 service and terminal fixtures. M05 includes owned service control, an offline image build, and bounded container and native macOS terminals. The M06 desktop handoff is documented; desktop implementation, voice, models, and Pi/MCP/SSH integration have not started.
+Local, human-supervised developer assistant for **macOS**. Accepted work covers authenticated daemon lifecycle, project/Git questions, durable history, approved Docker and pytest jobs, and the fixed M05 service and terminal fixtures. M05 includes owned service control, an offline image build, and bounded container and native macOS terminals. M06 adds an optional macOS desktop for the same daemon, accepted within the recorded macOS fixture scope. Voice, models, and Pi/MCP/SSH integration have not started.
 
 Docker is the backend for explicitly declared application jobs, not a replacement for the native Jeff daemon or permission to containerize development checks. Linux Jeff client/runtime compatibility is out of scope. [Source map](src/README.md), [CLI contract and uncertainty guidance](src/jeff/interfaces/README.md), [test map](tests/README.md).
 
@@ -39,12 +39,13 @@ start; it won’t create a replacement SQLite store. Use `jeff doctor --json` fo
 live backend and schema readiness. Stopped diagnostics do not connect to the
 server or read its credentials. See the [startup and backup guide](src/jeff/bootstrap/runtime/README.md#postgresql-startup).
 
-## macOS desktop preview (M06)
+## macOS desktop (M06)
 
 Install the optional desktop extra (`python -m pip install -e '.[desktop]'`) on
-macOS 14 or later, then run `jeff desktop`. The console opens without starting
-the daemon. Choose the registered project folder, start Jeff separately if
-needed, and use **Refresh connection** and **What branch am I on?**. The result
+macOS 14 or later, then run `jeff desktop`. The workspace opens without starting
+the daemon. **Console**, **Jobs**, and **Inbox** are separate tabs; project and
+connection controls stay visible. Choose the registered project folder, start Jeff explicitly from
+the window or CLI if needed, and use **Refresh connection** and **What branch am I on?**. The result
 shows the project and request IDs. The console uses the same installation
 selection (`JEFF_DATA_DIR` and `JEFF_RUNTIME_DIR`) as the CLI; closing the console
 leaves the daemon alone. With guarded execution enabled, **Request pytest run…**
@@ -56,10 +57,11 @@ explicitly approve or deny that digest, or close without deciding. Neither
 decision starts a job. After a confirmed approval, **Start approved run…**
 submits a separate Start. Use **Refresh job status** to see durable state and
 saved pytest results. If Start is unconfirmed, inspect the job rather than
-retrying. **Follow job logs…** shows bounded sanitized output from the daemon,
-labels gaps and truncation, and never cancels a job when closed. **Job watches
-and inbox…** registers a durable watch for the current job and reads pending
-notifications for the selected project. Refreshing or closing the inbox does
+retrying. **Follow job logs…** opens a pane beside the job results. It shows
+bounded sanitized output, labels gaps and truncation, and never cancels a job
+when closed. In **Inbox**, **Watch selected job** registers a durable watch;
+the tab displays pending notifications for the selected project. Refreshing
+or leaving the inbox does
 not acknowledge anything; use **Acknowledge selected notification**. While the
 console is open, newly observed completions for the selected project can show
 native macOS alerts. **Quiet mode** suppresses alerts for the current window
@@ -72,8 +74,11 @@ macOS menu bar provide explicit **Start Jeff…**, **Stop Jeff…**, project sel
 and quiet mode. Start prompts for the PostgreSQL password and passes it through
 Jeff’s existing startup pipe without saving it. **Settings…** has session quiet
 mode and disabled hold-to-talk controls; daemon and execution configuration are
-managed outside the desktop. If the tray is available, closing the window hides
-it; reopen it from the tray. Quitting the desktop never stops the daemon.
+managed outside the desktop. The menu bar uses the monochrome Jeff
+speech-bubble icon. If the tray is available, closing the window hides it;
+reopen it from the tray. Without the tray, the window's controls remain
+available and closing it exits only the desktop. Quitting the desktop never
+stops the daemon. See the [desktop module map](src/jeff/interfaces/desktop/README.md).
 
 ## Pytest jobs (M04)
 

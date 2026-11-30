@@ -1,1 +1,4 @@
-"""Optional macOS desktop presentation. Qt is imported only on desktop launch."""
+"""Optional macOS desktop client; daemon authority stays behind authenticated IPC.
+
+The package initializer has no Qt import so CLI help remains usable without desktop extras.
+"""

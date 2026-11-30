@@ -217,6 +217,7 @@ class RuntimeController:
                 expected = uuid4()
                 result_read, result_write = os.pipe()
                 os.set_blocking(result_read, False)
+                # Both entry points keep the password out of child arguments and environment.
                 with _startup_stdin(password) as startup_stdin:
                     spawned = subprocess.Popen(
                         [

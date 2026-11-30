@@ -13,17 +13,16 @@ from jeff.application.execution.watch import JobNotification, WatchOperation
 from .inbox import InboxResult, request_inbox
 
 
-def show_inbox(
+def build_inbox(
     parent: QtWidgets.QWidget,
     directory: Path,
     client: Callable[[], FreshExecutionClient],
     worker: Executor,
     job: FreshExecutionView | None,
-) -> None:
-    dialog = QtWidgets.QDialog(parent)
-    dialog.setWindowTitle("Jeff — Project inbox")
-    dialog.resize(760, 410)
-    layout = QtWidgets.QVBoxLayout(dialog)
+) -> tuple[QtWidgets.QWidget, Callable[[], None]]:
+    """Build a non-blocking inbox view; only explicit clicks register or acknowledge."""
+    panel = QtWidgets.QWidget(parent)
+    layout = QtWidgets.QVBoxLayout(panel)
     project = QtWidgets.QLabel(str(directory))
     project.setTextFormat(QtCore.Qt.TextFormat.PlainText)
     project.setWordWrap(True)
@@ -41,19 +40,14 @@ def show_inbox(
     if job is not None:
         watch.setToolTip(f"Register a durable watch for job {job.job_id}.")
     acknowledge = QtWidgets.QPushButton("Acknowledge selected notification")
-    close = QtWidgets.QPushButton("Close inbox")
-    close.clicked.connect(dialog.reject)
-    close.setDefault(True)
-    for button in (refresh, watch, acknowledge, close):
-        if button is not close:
-            button.setAutoDefault(False)
+    for button in (refresh, watch, acknowledge):
         controls.addWidget(button)
     layout.addLayout(controls)
 
     items: tuple[JobNotification, ...] = ()
     project_id: UUID | None = job.project_id if job is not None else None
     pending: Future[InboxResult] | None = None
-    timer = QtCore.QTimer(dialog)
+    timer = QtCore.QTimer(panel)
     timer.setInterval(60)
     current_inbox = False
 
@@ -67,6 +61,7 @@ def show_inbox(
         nonlocal pending, current_inbox
         if pending is not None:
             return
+        # A visible list is not necessarily current while a new reply is outstanding.
         current_inbox = False
         pending = worker.submit(
             request_inbox, client, directory, operation, target=target, project_id=project_id
@@ -125,9 +120,10 @@ def show_inbox(
     acknowledge.clicked.connect(ack_selected)
     notices.currentRowChanged.connect(sync)
     submit("watch.pending")
-    try:
-        dialog.exec()
-    finally:
+
+    def dispose() -> None:
         timer.stop()
         if pending is not None:
-            pending.cancel()  # Never acknowledges an unseen notification or cancels a job.
+            pending.cancel()  # Cancels only a queued client request, not an accepted mutation.
+
+    return panel, dispose

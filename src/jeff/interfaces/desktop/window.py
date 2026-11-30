@@ -12,12 +12,14 @@ from jeff.application.execution import FreshExecutionClient
 from jeff.application.projects import Failure
 from jeff.application.runtime import ControlSuccess, RuntimeControl
 
-from .inbox_window import show_inbox
+from .icons import jeff_icon
+from .inbox_window import build_inbox
 from .lifecycle import DesktopControls
 from .log_follow import LogFollow
-from .log_window import show_job_logs
+from .log_window import build_job_logs
 from .notification_poll import NotificationPoll
 from .review import review_summary
+from .review_window import choose_review
 from .session import (
     PYTEST_INPUTS,
     PYTEST_PROFILE,
@@ -25,8 +27,8 @@ from .session import (
     Observation,
     PendingReview,
     ProjectAnswer,
-    ReviewDecision,
 )
+from .workspace import Workspace
 
 
 class ConsoleWindow:
@@ -49,19 +51,15 @@ class ConsoleWindow:
         self.approved_run: PendingReview | None = None
         self.job_target: PendingReview | None = None
         self.pending: Future[Observation | ProjectAnswer] | None = None
+        self.pending_job = False
+        self.inbox_panel: tuple[QtWidgets.QWidget, Callable[[], None]] | None = None
+        self.inbox_job: UUID | None = None
+        self.log_panel: tuple[QtWidgets.QWidget, Callable[[], None]] | None = None
+        # The console and viewers share one worker; Qt callbacks never wait for socket I/O.
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jeff-desktop")
         self.window = QtWidgets.QWidget()
-        self.window.setWindowTitle("Jeff — Project Console")
-        self.window.resize(700, 410)
-        layout = QtWidgets.QVBoxLayout(self.window)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(12)
-        title = QtWidgets.QLabel("Project Console")
-        font = title.font()
-        font.setPointSize(21)
-        font.setBold(True)
-        title.setFont(font)
-        layout.addWidget(title)
+        self.workspace = Workspace(self.window)
+        layout = self.workspace.root
 
         self.connection = QtWidgets.QLabel("Checking daemon connection…")
         self.connection.setTextFormat(QtCore.Qt.TextFormat.PlainText)
@@ -79,29 +77,26 @@ class ConsoleWindow:
 
         self.ask = QtWidgets.QPushButton("What branch am I on?")
         self.ask.clicked.connect(self.ask_branch)
+        self.workspace.console.addWidget(self.ask)
         actions = QtWidgets.QHBoxLayout()
-        actions.addWidget(self.ask)
         self.request_tests = QtWidgets.QPushButton("Request pytest run…")
         self.request_tests.clicked.connect(self.request_pytest)
         actions.addWidget(self.request_tests)
         self.review_proposal = QtWidgets.QPushButton("Review proposal…")
         self.review_proposal.clicked.connect(self.open_review)
         actions.addWidget(self.review_proposal)
-        layout.addLayout(actions)
-        job_actions = QtWidgets.QHBoxLayout()
         self.start_tests = QtWidgets.QPushButton("Start approved run…")
         self.start_tests.clicked.connect(self.start_pytest)
-        job_actions.addWidget(self.start_tests)
+        actions.addWidget(self.start_tests)
+        self.workspace.jobs.addLayout(actions)
+        job_actions = QtWidgets.QHBoxLayout()
         self.inspect_job = QtWidgets.QPushButton("Refresh job status")
         self.inspect_job.clicked.connect(self.inspect_pytest)
         job_actions.addWidget(self.inspect_job)
         self.follow_logs = QtWidgets.QPushButton("Follow job logs…")
         self.follow_logs.clicked.connect(self.open_logs)
         job_actions.addWidget(self.follow_logs)
-        self.inbox = QtWidgets.QPushButton("Job watches and inbox…")
-        self.inbox.clicked.connect(self.open_inbox)
-        job_actions.addWidget(self.inbox)
-        layout.addLayout(job_actions)
+        self.workspace.jobs.addLayout(job_actions)
         self.notification_poll = NotificationPoll(
             self.window,
             self.worker,
@@ -124,11 +119,28 @@ class ConsoleWindow:
         )
         self.stale.setWordWrap(True)
         self.stale.hide()
-        layout.addWidget(self.stale)
+        self.workspace.console.addWidget(self.stale)
         self.answer = QtWidgets.QPlainTextEdit()
         self.answer.setReadOnly(True)
         self.answer.setPlaceholderText("Select a project and ask Jeff about its Git branch.")
-        layout.addWidget(self.answer, 1)
+        self.workspace.console.addWidget(self.answer, 1)
+        self.job_stale = QtWidgets.QLabel(self.stale.text())
+        self.job_stale.setWordWrap(True)
+        self.job_stale.hide()
+        self.workspace.jobs.addWidget(self.job_stale)
+        self.job_answer = QtWidgets.QPlainTextEdit()
+        self.job_answer.setReadOnly(True)
+        self.job_answer.setPlaceholderText(
+            "Request, review, and start a pytest run to see results."
+        )
+        self.job_split = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
+        self.job_split.addWidget(self.job_answer)
+        self.workspace.jobs.addWidget(self.job_split, 1)
+        self.inbox_hint = QtWidgets.QLabel("Select a project and connect to Jeff to see its inbox.")
+        self.inbox_hint.setWordWrap(True)
+        self.workspace.inbox.addWidget(self.inbox_hint)
+        layout.addWidget(self.workspace.tabs, 1)
+        self.workspace.tabs.currentChanged.connect(self.sync_inbox)
         self.timer = QtCore.QTimer(self.window)
         self.timer.setInterval(35)
         self.timer.timeout.connect(self.collect)
@@ -172,7 +184,7 @@ class ConsoleWindow:
         self.follow_logs.setEnabled(
             project_ready and self.job_target is not None and self.session.execution is not None
         )
-        self.inbox.setEnabled(project_ready and self.session.execution is not None)
+        self.sync_inbox()
         if self.proposal_uncertain:
             self.request_tests.setToolTip(
                 "Inspect existing proposals in the CLI before requesting again."
@@ -196,12 +208,16 @@ class ConsoleWindow:
             self.review = None
             self.approved_run = None
             self.job_target = None
+            self.close_logs()
             self.selected.setText(chosen)
             self.answer.clear()
+            self.job_answer.clear()
             self.stale.hide()
+            self.job_stale.hide()
             self.refresh_connection()
 
     def mark_connection_stale(self) -> None:
+        """Keep prior text labeled stale, but drop controls tied to the old connection."""
         self.connected = False
         self.daemon_stopped = False
         self.daemon_id = None
@@ -211,6 +227,8 @@ class ConsoleWindow:
         self.review = None
         self.approved_run = None
         self.stale.setVisible(bool(self.answer.toPlainText()))
+        self.job_stale.setVisible(bool(self.job_answer.toPlainText()))
+        self.close_inbox()
 
     def refresh_connection(self) -> None:
         if self.pending is None:
@@ -259,47 +277,18 @@ class ConsoleWindow:
         if dialog.clickedButton() == submit:
             self.review = None
             self.approved_run = None
-            self.answer.setPlainText("Requesting a proposal…")
-            self.submit(lambda: self.session.propose_pytest(project))
+            self.job_answer.setPlainText("Requesting a proposal…")
+            self.submit(lambda: self.session.propose_pytest(project), job=True)
 
     def open_review(self) -> None:
         review = self.review
         if review is None or not self.review_proposal.isEnabled():
             return
-        dialog = QtWidgets.QDialog(self.window)
-        dialog.setWindowTitle("Review exact pytest proposal")
-        dialog.resize(850, 640)
-        layout = QtWidgets.QVBoxLayout(dialog)
-        summary = QtWidgets.QLabel(review_summary(review.view))
-        summary.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        summary.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
-        summary.setWordWrap(True)
-        layout.addWidget(summary)
-        layout.addWidget(QtWidgets.QLabel("Full Docker manifest (read-only)"))
-        details = QtWidgets.QPlainTextEdit()
-        details.setReadOnly(True)
-        details.setPlainText(review.view.manifest.model_dump_json(indent=2))
-        layout.addWidget(details, 1)
-        layout.addWidget(QtWidgets.QLabel("Approving or denying this digest does not start a job."))
-        actions = QtWidgets.QHBoxLayout()
-        actions.addStretch(1)
-        close = QtWidgets.QPushButton("Close without decision")
-        close.clicked.connect(dialog.reject)
-        close.setDefault(True)
-        close.setFocus()
-        actions.addWidget(close)
-        for label, code in (("Deny proposal", 2), ("Approve proposal", 1)):
-            button = QtWidgets.QPushButton(label)
-            button.setAutoDefault(False)
-            button.clicked.connect(lambda checked=False, result=code: dialog.done(result))
-            actions.addWidget(button)
-        layout.addLayout(actions)
-        choice = dialog.exec()
-        if choice in (1, 2):
-            decision: ReviewDecision = "approve" if choice == 1 else "deny"
+        decision = choose_review(self.window, review.view)
+        if decision is not None:
             self.review = None  # Never reuse this review, including on an unconfirmed reply.
-            self.answer.setPlainText("Submitting decision…")
-            self.submit(lambda: self.session.decide(review, decision))
+            self.job_answer.setPlainText("Submitting decision…")
+            self.submit(lambda: self.session.decide(review, decision), job=True)
 
     def start_pytest(self) -> None:
         target = self.approved_run
@@ -317,28 +306,63 @@ class ConsoleWindow:
         if dialog.clickedButton() == start:
             self.approved_run = None  # An attempted Start is never offered again.
             self.job_target = target
-            self.answer.setPlainText("Submitting Start…")
-            self.submit(lambda: self.session.start_run(target))
+            self.job_answer.setPlainText("Submitting Start…")
+            self.submit(lambda: self.session.start_run(target), job=True)
 
     def inspect_pytest(self) -> None:
         target = self.job_target
         if target is not None and self.inspect_job.isEnabled():
-            self.answer.setPlainText("Reading durable job status…")
-            self.submit(lambda: self.session.inspect_run(target))
+            self.job_answer.setPlainText("Reading durable job status…")
+            self.submit(lambda: self.session.inspect_run(target), job=True)
 
     def open_logs(self) -> None:
         target, client = self.job_target, self.session.execution
         if target is not None and client is not None and self.follow_logs.isEnabled():
-            show_job_logs(self.window, LogFollow(target.view), client, self.worker)
+            self.close_logs()
+            self.log_panel = build_job_logs(
+                self.job_split, LogFollow(target.view), client, self.worker, self.close_logs
+            )
+            self.job_split.addWidget(self.log_panel[0])
+            self.job_split.setSizes([230, 260])
 
-    def open_inbox(self) -> None:
+    def close_logs(self) -> None:
+        if self.log_panel is not None:
+            panel, dispose = self.log_panel
+            dispose()
+            panel.hide()
+            panel.deleteLater()
+            self.log_panel = None
+
+    def sync_inbox(self) -> None:
+        if self.workspace.tabs.currentWidget() != self.workspace.inbox_page:
+            return
         directory, client = self.project, self.session.execution
-        if directory is None or client is None or not self.inbox.isEnabled():
+        if directory is None or client is None or not self.connected or self.project_id is None:
             return
         job = self.job_target.view if self.job_target is not None else None
-        show_inbox(self.window, directory, client, self.worker, job)
+        job_id = job.job_id if job is not None else None
+        if self.inbox_panel is not None and self.inbox_job == job_id:
+            return
+        self.close_inbox()
+        self.inbox_panel = build_inbox(
+            self.workspace.inbox_page, directory, client, self.worker, job
+        )
+        self.inbox_job = job_id
+        self.inbox_hint.hide()
+        self.workspace.inbox.addWidget(self.inbox_panel[0], 1)
 
-    def submit(self, call: Callable[[], Observation | ProjectAnswer]) -> None:
+    def close_inbox(self) -> None:
+        if self.inbox_panel is not None:
+            panel, dispose = self.inbox_panel
+            dispose()
+            panel.hide()
+            self.workspace.inbox.removeWidget(panel)
+            panel.deleteLater()
+            self.inbox_panel = None
+        self.inbox_hint.show()
+
+    def submit(self, call: Callable[[], Observation | ProjectAnswer], *, job: bool = False) -> None:
+        self.pending_job = job
         self.pending = self.worker.submit(call)
         self.sync_buttons()
         self.timer.start()
@@ -349,20 +373,22 @@ class ConsoleWindow:
             return
         self.timer.stop()
         self.pending = None
+        output = self.job_answer if self.pending_job else self.answer
+        stale = self.job_stale if self.pending_job else self.stale
         try:
             result = pending.result()
         except Exception:
             # Do not render unvetted exception text (paths, transport data, etc.).
-            if not self.answer.toPlainText():
-                self.answer.setPlainText("Could not complete the request. Refresh the connection.")
+            if not output.toPlainText():
+                output.setPlainText("Could not complete the request. Refresh the connection.")
             self.connection.setText("Connection unconfirmed")
             self.mark_connection_stale()
         else:
             if isinstance(result, Observation):
                 self.apply_observation(result)
             else:
-                self.answer.setPlainText(result.message)
-                self.stale.hide()
+                output.setPlainText(result.message)
+                stale.hide()
                 self.proposal_uncertain |= result.proposal_uncertain
                 authority = result.review or result.approved_run
                 if result.refresh_needed or (
@@ -374,11 +400,13 @@ class ConsoleWindow:
                     if result.review is not None:
                         self.review = result.review
                     if result.approved_run is not None:
+                        self.close_logs()
                         self.approved_run = result.approved_run
                         self.job_target = result.approved_run
         self.sync_buttons()
 
     def apply_observation(self, result: Observation) -> None:
+        """Re-enable actions only after the daemon and project checks return."""
         if (
             not result.connected
             or result.daemon_id != self.daemon_id
@@ -392,6 +420,7 @@ class ConsoleWindow:
             and self.job_target.view.project_id != result.project_id
         ):
             self.job_target = None
+            self.close_logs()
         self.connected = result.connected
         self.daemon_stopped = result.stopped
         self.daemon_id = result.daemon_id
@@ -403,6 +432,8 @@ class ConsoleWindow:
         self.health_timer.stop()
         self.timer.stop()
         self.notification_poll.close()
+        self.close_inbox()
+        self.close_logs()
         self.worker.shutdown(wait=False, cancel_futures=True)
 
 
@@ -412,7 +443,9 @@ def open_console(
     execution: Callable[[], FreshExecutionClient],
     start_runtime: Callable[[str], ControlSuccess | Failure],
 ) -> int:
+    """Run the optional console without starting or stopping the daemon implicitly."""
     app = QtWidgets.QApplication(["jeff desktop"])
+    app.setWindowIcon(jeff_icon("app"))
     console = ConsoleWindow(ConsoleSession(client, control, execution), start_runtime)
     console.window.show()
     try:

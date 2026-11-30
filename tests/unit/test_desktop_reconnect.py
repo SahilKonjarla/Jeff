@@ -75,6 +75,7 @@ def test_reconnect_reads_scope_on_new_daemon_and_rejects_mixed_reply(tmp_path: P
     assert not stale.connected and not stale.can_propose
     execution.fresh.assert_not_called()
 
+    # The same project identity is usable only after the new owner answers both reads.
     observed_id = replacement
     ready = session.observe(tmp_path, previous_daemon=previous, previous_project=project_id)
     assert ready.connected and ready.can_propose

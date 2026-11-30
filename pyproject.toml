@@ -16,6 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Keep Qt out of CLI-only installs; Essentials provides the Cocoa window and tray.
 desktop = [
     "PySide6-Essentials==6.12.0",
     "shiboken6==6.12.0",
@@ -35,6 +36,7 @@ include = ["jeff*"]
 namespaces = false
 
 [tool.setuptools.package-data]
+"jeff.interfaces.desktop" = ["jeff-app.svg", "jeff-tray.svg"]
 "jeff.infrastructure.runtime_execution" = [
     "jeff-job-guard-linux-arm64", "jeff-job-guard-linux-amd64",
     "pty_guest_candidate.py.guest", "pty_fixture.py.guest", "pty_child.guest",

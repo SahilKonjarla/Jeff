@@ -85,6 +85,7 @@ def test_log_reads_advance_cursor_show_gaps_and_bound_viewer(follow: LogFollow) 
     first = follow.request()
     assert first.operation == "jobs.logs" and first.log_after is None
     assert first.directory == follow.target.canonical_root and first.job_id == follow.target.job_id
+    # A log cursor is read-only and carries no approval or launch authority.
     assert first.approval_id is None and first.reviewed_manifest_digest is None
     follow.apply(first, page_reply(follow, first, daemon=daemon, offset=2, text="first"))
     assert follow.dropped and not follow.finished and follow.text == "first"

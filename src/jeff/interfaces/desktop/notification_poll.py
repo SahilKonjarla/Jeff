@@ -14,6 +14,8 @@ from .notifications import NotificationBaseline
 
 
 class NotificationPoll:
+    """Poll once at a time without advancing the inbox or interrupting modal review."""
+
     def __init__(
         self,
         parent: QtWidgets.QWidget,
@@ -54,6 +56,7 @@ class NotificationPoll:
             if not future.done() or QtWidgets.QApplication.activeModalWidget() is not None:
                 return
             self.pending = None
+            # A project or quiet-mode change can invalidate a read already on the worker.
             if directory != path or generation != self.generation:
                 return
             try:

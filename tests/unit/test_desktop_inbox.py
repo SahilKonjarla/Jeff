@@ -55,6 +55,7 @@ def test_inbox_sends_only_requested_operation(tmp_path: Path, operation: WatchOp
     result = request_inbox(
         lambda: client, tmp_path, operation, target=target, project_id=project_id
     )
+    # A pending read must not send a hidden acknowledgement.
     assert client.fresh.call_count == 1
     assert result.daemon_id == daemon_id and result.inbox is not None
     if operation == "watch.pending":

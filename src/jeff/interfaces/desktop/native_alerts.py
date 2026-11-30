@@ -4,17 +4,18 @@ from PySide6 import QtWidgets  # type: ignore[import-not-found,unused-ignore]
 
 from jeff.application.execution.watch import JobNotification
 
+from .icons import jeff_icon
+
 
 class NativeAlerts:
+    """Use the optional Cocoa tray for best-effort display, never for durable ACK."""
+
     def __init__(self, parent: QtWidgets.QWidget) -> None:
         self.tray = QtWidgets.QSystemTrayIcon(parent)
         self.available = self.tray.isSystemTrayAvailable() and self.tray.supportsMessages()
         if self.tray.isSystemTrayAvailable():
-            icon = parent.style().standardIcon(
-                QtWidgets.QStyle.StandardPixmap.SP_MessageBoxInformation
-            )
-            self.tray.setIcon(icon)
-            self.tray.setToolTip("Jeff completion notifications")
+            self.tray.setIcon(jeff_icon("tray"))
+            self.tray.setToolTip("Jeff")
 
     def deliver(self, project: str, notifications: tuple[JobNotification, ...]) -> None:
         if not self.available or not notifications:
@@ -27,6 +28,7 @@ class NativeAlerts:
             title = f"Jeff — {project}"
             message = f"{len(notifications)} jobs completed. See Job watches and inbox."
         self.tray.show()
+        # Qt can request presentation; only the OS/user can confirm the banner was seen.
         self.tray.showMessage(title, message, QtWidgets.QSystemTrayIcon.MessageIcon.Information)
 
     def close(self) -> None:

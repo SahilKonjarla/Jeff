@@ -10,6 +10,8 @@ from .inbox import InboxResult
 
 @dataclass
 class NotificationBaseline:
+    """Remember only the last observed snapshot, not delivery or acknowledgement state."""
+
     daemon_id: UUID | None = None
     project_id: UUID | None = None
     previous: set[UUID] = field(default_factory=set)
@@ -32,4 +34,5 @@ class NotificationBaseline:
         new = tuple(n for n in inbox.notifications if n.notification_id not in self.previous)
         self.daemon_id, self.project_id = result.daemon_id, inbox.project_id
         self.previous = {n.notification_id for n in inbox.notifications}
+        # Quiet observations also advance the baseline, so unmuting cannot catch up old alerts.
         return new if same_source and not quiet else ()

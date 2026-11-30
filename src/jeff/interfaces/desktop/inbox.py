@@ -12,6 +12,8 @@ from jeff.application.runtime import ControlFault
 
 @dataclass(frozen=True)
 class InboxResult:
+    """One correlated daemon reply, or an error with no authoritative inbox facts."""
+
     message: str
     inbox: WatchInbox | None = None
     daemon_id: UUID | None = None
@@ -25,6 +27,7 @@ def request_inbox(
     target: UUID | None = None,
     project_id: UUID | None = None,
 ) -> InboxResult:
+    """Send exactly one scoped read, watch registration, or explicit acknowledgement."""
     call = FreshExecutionCall(
         request_id=uuid4(), directory=directory, operation=operation, watch_target=target
     )

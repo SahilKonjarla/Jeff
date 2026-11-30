@@ -6,6 +6,7 @@ from jeff.application.execution import FreshExecutionView
 
 
 def review_summary(view: FreshExecutionView) -> str:
+    """Summarize the target and expiry without substituting for the full manifest."""
     profile = view.manifest.profile
     try:
         expiry = datetime.fromtimestamp(view.expires_at_ms / 1000, UTC).isoformat(

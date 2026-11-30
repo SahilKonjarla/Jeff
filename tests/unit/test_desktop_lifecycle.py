@@ -15,6 +15,7 @@ from jeff.interfaces.desktop.session import ProjectAnswer
 def test_startup_pipe_uses_explicit_password_not_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Distinct synthetic values detect accidental fallback to the CLI environment.
     monkeypatch.setenv("JEFF_POSTGRES_PASSWORD", "synthetic-cli-value")
     with _startup_stdin("synthetic-desktop-value") as pipe:
         assert os.read(pipe, 512) == b"synthetic-desktop-value"

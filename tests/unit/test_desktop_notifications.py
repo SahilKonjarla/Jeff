@@ -41,6 +41,7 @@ def test_quiet_does_not_deliver_or_catch_up_when_disabled() -> None:
     baseline = NotificationBaseline()
     project, daemon, quiet_job, next_job = uuid4(), uuid4(), uuid4(), uuid4()
     baseline.observe(snapshot(project, daemon), quiet=False)
+    # Reuse the same durable snapshot on unmute; only presentation changes.
     current = snapshot(project, daemon, quiet_job)
     assert baseline.observe(current, quiet=True) == ()
     assert baseline.observe(current, quiet=False) == ()

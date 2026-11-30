@@ -179,6 +179,7 @@ def test_pytest_proposal_and_exact_decision(
         assert result.approved_run is None
         return
 
+    # Only the explicit Start below can consume the result of a confirmed approval.
     target = result.approved_run
     assert target is not None
 
@@ -286,6 +287,18 @@ def test_qt_checks_connection_off_thread_and_disables_ask_when_stopped(
         assert not window.review_proposal.isEnabled()
         assert not window.start_tests.isEnabled()
         assert not window.inspect_job.isEnabled()
+        tabs = window.workspace.tabs
+        assert [tabs.tabText(i) for i in range(tabs.count())] == ["Console", "Jobs", "Inbox"]
+        tabs.setCurrentIndex(2)
+        assert tabs.currentWidget() is window.workspace.inbox_page
+        assert window.inbox_panel is None  # Disconnected navigation doesn't query the inbox.
+        tabs.setCurrentIndex(0)
+        assert tabs.currentIndex() == 0
+        from jeff.interfaces.desktop.icons import jeff_icon
+
+        app_icon, tray_icon = jeff_icon("app"), jeff_icon("tray")
+        assert not app_icon.pixmap(24, 24).isNull() and not app_icon.isMask()
+        assert not tray_icon.pixmap(24, 24).isNull() and tray_icon.isMask()
         client.execute.assert_not_called()
         control.start.assert_not_called()
         control.stop.assert_not_called()

@@ -11,17 +11,16 @@ from jeff.application.execution import FreshExecutionCall, FreshExecutionClient,
 from .log_follow import LogFollow, read_log_page
 
 
-def show_job_logs(
+def build_job_logs(
     parent: QtWidgets.QWidget,
     follow: LogFollow,
     client: Callable[[], FreshExecutionClient],
     worker: Executor,
-) -> None:
-    """The modal viewer owns only a read cursor; close never signals the job."""
-    dialog = QtWidgets.QDialog(parent)
-    dialog.setWindowTitle("Jeff — Job logs")
-    dialog.resize(840, 540)
-    layout = QtWidgets.QVBoxLayout(dialog)
+    close_viewer: Callable[[], None],
+) -> tuple[QtWidgets.QWidget, Callable[[], None]]:
+    """The embedded viewer owns only a read cursor; close never signals the job."""
+    panel = QtWidgets.QWidget(parent)
+    layout = QtWidgets.QVBoxLayout(panel)
     layout.addWidget(QtWidgets.QLabel(f"Job: {follow.target.job_id}"))
     status = QtWidgets.QLabel(follow.status)
     status.setWordWrap(True)
@@ -31,13 +30,14 @@ def show_job_logs(
     text.setLineWrapMode(QtWidgets.QPlainTextEdit.LineWrapMode.NoWrap)
     layout.addWidget(text, 1)
     close = QtWidgets.QPushButton("Close viewer")
-    close.clicked.connect(dialog.reject)
+    close.clicked.connect(close_viewer)
     layout.addWidget(close)
 
     pending: tuple[FreshExecutionCall, Future[FreshExecutionReply | None]] | None = None
+    # Bound viewer polling independently of the daemon's execution deadline.
     deadline = monotonic() + 900
     rendered = ""
-    timer = QtCore.QTimer(dialog)
+    timer = QtCore.QTimer(panel)
     timer.setInterval(250)
 
     def fetch(call: FreshExecutionCall) -> FreshExecutionReply | None:
@@ -78,9 +78,10 @@ def show_job_logs(
     timer.timeout.connect(tick)
     timer.start()
     tick()
-    try:
-        dialog.exec()
-    finally:
+
+    def dispose() -> None:
         timer.stop()
         if pending is not None:
             pending[1].cancel()  # Cancels at most a queued client read, never the job.
+
+    return panel, dispose

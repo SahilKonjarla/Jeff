@@ -27,12 +27,16 @@ ReviewDecision = Literal["approve", "deny"]
 
 @dataclass(frozen=True)
 class PendingReview:
+    """Exact daemon facts shown to the operator, tied to the issuing instance."""
+
     view: FreshExecutionView
     daemon_id: UUID
 
 
 @dataclass(frozen=True)
 class Observation:
+    """Connection capabilities and verified project scope, not job authority."""
+
     connected: bool
     message: str
     can_propose: bool = False
@@ -43,6 +47,8 @@ class Observation:
 
 @dataclass(frozen=True)
 class ProjectAnswer:
+    """Plain-text presentation plus any exact review the window may offer next."""
+
     message: str
     refresh_needed: bool = False
     proposal_uncertain: bool = False
@@ -52,6 +58,8 @@ class ProjectAnswer:
 
 @dataclass(frozen=True)
 class ConsoleSession:
+    """Translate desktop actions into existing application client requests."""
+
     client: Callable[[], ProjectClient]
     control: Callable[[], RuntimeControl]
     execution: Callable[[], FreshExecutionClient] | None = None
@@ -93,6 +101,7 @@ class ConsoleSession:
             and can_propose == previous_execution
         ):
             return Observation(True, message, can_propose, daemon, previous_project)
+        # Do not combine a status observation from one owner with scope from another.
         try:
             call = ProjectCall(operation="config", directory=directory)
             reply = self.client().execute(call)
@@ -320,6 +329,7 @@ class ConsoleSession:
                 f"Cleanup verified: {completion.outcome.cleanup_verified}",
             )
         )
+        # A recorded terminal fact can outlive the retained report or describe quarantine.
         if completion.disposition != "completed" or completion.payload_state != "retained":
             facts.append(f"Saved report not available (payload: {completion.payload_state}).")
             return ProjectAnswer("\n".join(facts))
@@ -354,6 +364,7 @@ class ConsoleSession:
         return ProjectAnswer("\n".join(facts))
 
     def branch(self, directory: Path) -> ProjectAnswer:
+        """Ask via the dispatcher; never read Git locally if the daemon cannot answer."""
         call = ProjectCall(operation="ask", directory=directory, question="what branch am I on?")
         try:
             reply = self.client().execute(call)
