@@ -13,10 +13,12 @@ from jeff.application.execution import (
     FreshExecutionView,
 )
 from jeff.application.execution.pytest_report import PYTEST_RUNNER_ARGV
-from jeff.application.projects import Failure
+from jeff.application.projects import Failure, Success
 from jeff.application.questions import BranchAnswer, QuestionSuccess
 from jeff.application.runtime import ControlFault, RuntimeControl, control_failure
 from jeff.domain.execution import AuthorityState
+
+from .inbox import request_inbox
 
 PYTEST_PROFILE = "pytest"
 PYTEST_INPUTS = ("service.py", "test_service.py")
@@ -34,6 +36,8 @@ class Observation:
     connected: bool
     message: str
     can_propose: bool = False
+    daemon_id: UUID | None = None
+    project_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -51,8 +55,15 @@ class ConsoleSession:
     control: Callable[[], RuntimeControl]
     execution: Callable[[], FreshExecutionClient] | None = None
 
-    def observe(self) -> Observation:
-        """Authenticate through the existing runtime status path; never start Jeff."""
+    def observe(
+        self,
+        directory: Path | None = None,
+        *,
+        previous_daemon: UUID | None = None,
+        previous_project: UUID | None = None,
+        previous_execution: bool = False,
+    ) -> Observation:
+        """Authenticate and, on a new connection, re-read project scope before mutations."""
         try:
             status = self.control().status()
         except ControlFault as error:
@@ -69,9 +80,35 @@ class ConsoleSession:
         can_propose = (
             ready and self.execution is not None and "execution.v1" in data.available_operations
         )
-        return Observation(
-            ready, f"Authenticated daemon: {data.identity.instance_id}{suffix}", can_propose
-        )
+        daemon = data.identity.instance_id
+        message = f"Authenticated daemon: {daemon}{suffix}"
+        if directory is None or not ready:
+            return Observation(ready, message, daemon_id=daemon)
+        if (
+            daemon == previous_daemon
+            and previous_project is not None
+            and can_propose == previous_execution
+        ):
+            return Observation(True, message, can_propose, daemon, previous_project)
+        try:
+            call = ProjectCall(operation="config", directory=directory)
+            reply = self.client().execute(call)
+            if reply.identity.instance_id != daemon or reply.request_id != call.request_id:
+                return Observation(False, "Daemon changed during project refresh. Refresh again.")
+            if not isinstance(reply.result, Success):
+                return Observation(True, message + " — project not verified.", daemon_id=daemon)
+            project_id = UUID(reply.result.data.project_id)
+            if can_propose and self.execution is not None:
+                inbox = request_inbox(
+                    self.execution, directory, "watch.pending", project_id=project_id
+                )
+                if inbox.inbox is None or inbox.daemon_id != daemon:
+                    return Observation(
+                        True, message + " — execution scope not verified.", daemon_id=daemon
+                    )
+        except (ControlFault, OSError, ValueError):
+            return Observation(False, "Could not refresh the selected project. Refresh again.")
+        return Observation(True, message, can_propose, daemon, project_id)
 
     def propose_pytest(self, directory: Path) -> ProjectAnswer:
         """Request review of the fixed fixture inputs; never approve or launch."""

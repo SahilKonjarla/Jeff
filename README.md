@@ -56,7 +56,19 @@ explicitly approve or deny that digest, or close without deciding. Neither
 decision starts a job. After a confirmed approval, **Start approved run…**
 submits a separate Start. Use **Refresh job status** to see durable state and
 saved pytest results. If Start is unconfirmed, inspect the job rather than
-retrying. Live logs, notifications, and menu-bar controls are not in this preview.
+retrying. **Follow job logs…** shows bounded sanitized output from the daemon,
+labels gaps and truncation, and never cancels a job when closed. **Job watches
+and inbox…** registers a durable watch for the current job and reads pending
+notifications for the selected project. Refreshing or closing the inbox does
+not acknowledge anything; use **Acknowledge selected notification**. While the
+console is open, newly observed completions for the selected project can show
+native macOS alerts. **Quiet mode** suppresses alerts for the current window
+without clearing the inbox. Old alerts are not replayed when opening the
+console or leaving quiet mode. If native alerts are unavailable, use the inbox.
+The console checks the daemon periodically. It labels old results stale and
+revalidates the selected project before enabling actions after a disconnect or
+restart. Pending review controls are not restored automatically. Menu-bar
+controls are not in this preview.
 
 ## Pytest jobs (M04)
 
