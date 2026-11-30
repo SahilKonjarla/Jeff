@@ -30,6 +30,8 @@ def create_app(
     pty_attach: Callable[[UUID, UUID, UUID], TerminalAttachment] | None = None,
     pty_start: Callable[[UUID, bytes], dict[str, object]] | None = None,
     pty_review: Callable[[UUID, bytes], dict[str, object]] | None = None,
+    *,
+    desktop: Callable[[], int] | None = None,
 ) -> typer.Typer:
     """Build a CLI without invoking factories or selecting an installation.
 
@@ -71,4 +73,12 @@ def create_app(
             register_terminal_request(app, pty_start)
         if pty_review is not None:
             register_terminal_request(app, pty_review, review=True)
+    # Only bootstrap supplies the optional launcher; Typer help must never invoke it.
+    if desktop is not None:
+
+        @app.command("desktop")
+        def open_desktop() -> None:
+            """Open the macOS desktop console without starting the daemon."""
+            raise typer.Exit(desktop())
+
     return app

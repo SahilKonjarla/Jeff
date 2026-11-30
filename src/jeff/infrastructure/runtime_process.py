@@ -54,9 +54,8 @@ def child_environment(layout: RuntimeLayout) -> dict[str, str]:
 
 
 @contextmanager
-def _startup_stdin() -> Iterator[int]:
+def _startup_stdin(password: str | None) -> Iterator[int]:
     """Send an operator-supplied password through a bounded inherited pipe, not argv/env."""
-    password = os.environ.get("JEFF_POSTGRES_PASSWORD")
     if password is None:
         yield subprocess.DEVNULL
         return
@@ -152,6 +151,10 @@ class RuntimeController:
         return observation
 
     def start(self) -> ControlSuccess | Failure:
+        """CLI entry point; preserve the existing startup environment contract."""
+        return self.start_with_password(os.environ.get("JEFF_POSTGRES_PASSWORD"))
+
+    def start_with_password(self, password: str | None) -> ControlSuccess | Failure:
         """Converge on full readiness; only our newly spawned child is cleanup authority.
 
         Exclusive lifetime ownership permits supported residue checks, not generic
@@ -214,7 +217,8 @@ class RuntimeController:
                 expected = uuid4()
                 result_read, result_write = os.pipe()
                 os.set_blocking(result_read, False)
-                with _startup_stdin() as startup_stdin:
+                # Both entry points keep the password out of child arguments and environment.
+                with _startup_stdin(password) as startup_stdin:
                     spawned = subprocess.Popen(
                         [
                             sys.executable,

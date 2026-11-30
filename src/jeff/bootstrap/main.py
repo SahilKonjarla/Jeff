@@ -1,9 +1,12 @@
 """Lazy public CLI composition; only the daemon composes question execution."""
 
+import sys
 import time
 from uuid import UUID
 
 from jeff.application.execution.pty_terminal import TerminalAttachment
+from jeff.application.projects import Failure
+from jeff.application.runtime import ControlSuccess
 from jeff.bootstrap import runtime as _runtime
 from jeff.bootstrap.runtime import (
     create_cancellation_client,
@@ -52,6 +55,34 @@ def _review_terminal(instance: UUID, payload: bytes) -> dict[str, object]:
     return client.pty_review(request, deadline=time.monotonic() + 6).model_dump(mode="json")
 
 
+def _start_desktop_runtime(password: str) -> ControlSuccess | Failure:
+    """Bind the masked prompt to the same installation and startup pipe as the CLI."""
+    return _runtime.RuntimeController(_runtime._selected_layout()).start_with_password(password)
+
+
+def _open_desktop() -> int:
+    """Import Qt only on desktop launch, preserving CLI-only installs and help."""
+    if sys.platform != "darwin":
+        print("Jeff desktop is supported on macOS.", file=sys.stderr)
+        return 1
+    try:
+        from jeff.interfaces.desktop.window import open_console
+    except ModuleNotFoundError as error:
+        if error.name not in {"PySide6", "shiboken6"}:
+            raise
+        print(
+            "Install the Jeff desktop extra to use this command: pip install '.[desktop]'",
+            file=sys.stderr,
+        )
+        return 1
+    return open_console(
+        create_project_client,
+        create_runtime_controller,
+        create_fresh_execution_client,
+        _start_desktop_runtime,
+    )
+
+
 def main() -> None:
     """Help/syntax does not select locations or create/connect to installation state."""
     create_app(
@@ -64,4 +95,5 @@ def main() -> None:
         pty_attach=_attach_terminal,
         pty_start=_start_terminal,
         pty_review=_review_terminal,
+        desktop=_open_desktop,
     )()

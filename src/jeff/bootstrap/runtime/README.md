@@ -15,8 +15,15 @@ Jeff connects to
 `JEFF_POSTGRES_PASSWORD` for `jeff start`; the native launcher passes it through a
 bounded inherited pipe, not child arguments or environment. Do not put passwords
 in the marker, source, or shell history. If startup cannot connect, Jeff does not
-open SQLite instead. Without guarded execution settings, the proof advertises
-project operations and `execution.inspect.v1`: historical job and pytest results,
+open SQLite instead. Desktop Start prompts for the password and passes it to
+that same launcher pipe without using the CLI environment variable or saving it.
+The console and CLI select the same installation through `JEFF_DATA_DIR` and
+`JEFF_RUNTIME_DIR`. Closing the console does not stop Jeff or PostgreSQL.
+
+`jeff_cli_proof_testing` is the shared local PostgreSQL test database, not
+normal Jeff state or a target for parallel CI and destructive storage tests.
+Reuse it with scoped synthetic projects and keep credentials out of markers and
+evidence. Without guarded execution settings, the proof advertises project operations and `execution.inspect.v1`: historical job and pytest results,
 retained logs, and watch inbox registration/read/ACK.
 
 A valid installation-private `settings.yaml` with a settings4 guarded development

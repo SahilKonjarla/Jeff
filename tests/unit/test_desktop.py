@@ -1,0 +1,307 @@
+"""Exercise the desktop client boundary without starting a daemon or Git."""
+
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Event, get_ident
+from time import monotonic, sleep
+from typing import Literal
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+
+from jeff.application.dispatch import DispatchReply, ProjectCall, ProjectClient
+from jeff.application.execution import (
+    ExecutionAdmission,
+    ExecutionManifest,
+    ExecutionProfile,
+    FreshExecutionCall,
+    FreshExecutionClient,
+    FreshExecutionReply,
+    FreshExecutionView,
+    PreparedInputs,
+    fresh_execution_failure,
+)
+from jeff.application.execution.pytest_report import PYTEST_RUNNER_ARGV
+from jeff.application.questions import BranchAnswer, BranchData, QuestionSuccess
+from jeff.application.runtime import (
+    ControlSuccess,
+    RuntimeControl,
+    RuntimeIdentityData,
+)
+from jeff.domain.execution import AuthorityState
+from jeff.interfaces.desktop.review import review_summary
+from jeff.interfaces.desktop.session import ConsoleSession
+
+
+def test_branch_uses_daemon_dispatch_and_displays_scope(tmp_path: Path) -> None:
+    client = Mock(spec=ProjectClient)
+    control = Mock(spec=RuntimeControl)
+    session = ConsoleSession(lambda: client, lambda: control)
+    project_id = str(uuid4())
+    identity = RuntimeIdentityData(instance_id=uuid4(), pid=44)
+
+    def reply(call: ProjectCall) -> DispatchReply:
+        assert call.directory == tmp_path
+        assert call.operation == "ask" and call.question == "what branch am I on?"
+        return DispatchReply(
+            request_id=call.request_id,
+            identity=identity,
+            result=QuestionSuccess(
+                data=BranchAnswer(
+                    project_id=project_id,
+                    root=str(tmp_path),
+                    observed_at=datetime.now(UTC),
+                    branch=BranchData(name="main", commit="1" * 40, detached=False, unborn=False),
+                )
+            ),
+        )
+
+    client.execute.side_effect = reply
+    answer = session.branch(tmp_path)
+    request = client.execute.call_args.args[0]
+    assert not answer.refresh_needed
+    assert "Branch: main" in answer.message
+    assert f"Project ID: {project_id}" in answer.message
+    assert f"Request ID: {request.request_id}" in answer.message
+    assert control.mock_calls == []
+
+
+@pytest.mark.parametrize(
+    ("decision", "refusal_code"),
+    [
+        (None, None),
+        ("approve", None),
+        ("deny", None),
+        ("approve", "execution_expired"),
+        ("deny", "execution_unconfirmed"),
+    ],
+)
+def test_pytest_proposal_and_exact_decision(
+    tmp_path: Path,
+    decision: Literal["approve", "deny"] | None,
+    refusal_code: str | None,
+) -> None:
+    execution = Mock(spec=FreshExecutionClient)
+    session = ConsoleSession(Mock(), Mock(), lambda: execution)
+    approval_id = uuid4()
+
+    def reply(call: FreshExecutionCall) -> FreshExecutionReply:
+        assert call.operation == "propose"
+        assert call.directory == tmp_path and call.profile_name == "pytest"
+        assert call.argv == (*PYTEST_RUNNER_ARGV, call.request_id.hex)
+        assert call.paths == ("service.py", "test_service.py")
+        assert call.approval_id is None and call.reviewed_manifest_digest is None
+        manifest = ExecutionManifest(
+            profile=ExecutionProfile(
+                name="pytest",
+                project_id=uuid4(),
+                canonical_root=tmp_path,
+                environment="development",
+                engine_id="fixture",
+                endpoint="unix:///private/tmp/fixture.sock",
+                image_id="sha256:" + "a" * 64,
+                platform="linux/arm64",
+                toolchain="pytest",
+                executable=PYTEST_RUNNER_ARGV[0],
+            ),
+            argv=call.argv,
+            inputs=PreparedInputs(),
+        )
+        return FreshExecutionReply(
+            request_id=call.request_id,
+            operation="propose",
+            identity=uuid4(),
+            ok=True,
+            view=FreshExecutionView(
+                proposal_id=uuid4(),
+                approval_id=approval_id,
+                job_id=uuid4(),
+                project_id=manifest.profile.project_id,
+                canonical_root=tmp_path,
+                manifest=manifest,
+                manifest_digest=manifest.fingerprint,
+                state=AuthorityState.PENDING,
+                created_at_ms=1,
+                expires_at_ms=2,
+            ),
+        )
+
+    execution.fresh.side_effect = reply
+    answer = session.propose_pytest(tmp_path)
+    assert execution.fresh.call_count == 1
+    assert f"Approval ID: {approval_id}" in answer.message
+    assert "nothing was approved or started" in answer.message
+    assert not answer.proposal_uncertain
+    review = answer.review
+    assert review is not None
+    assert review.view.manifest_digest in review_summary(review.view)
+    assert "Target: Docker" in review_summary(review.view)
+    if decision is None:
+        return
+
+    expected = AuthorityState.APPROVED if decision == "approve" else AuthorityState.DENIED
+
+    def decide(call: FreshExecutionCall) -> FreshExecutionReply:
+        assert call.operation == decision
+        assert call.directory == review.view.canonical_root
+        assert call.approval_id == approval_id
+        assert call.reviewed_manifest_digest == review.view.manifest_digest
+        assert not call.argv and not call.paths
+        if refusal_code:
+            return FreshExecutionReply(
+                operation=decision,
+                request_id=call.request_id,
+                identity=review.daemon_id,
+                ok=False,
+                error=fresh_execution_failure(refusal_code),
+            )
+        return FreshExecutionReply(
+            operation=decision,
+            request_id=call.request_id,
+            identity=review.daemon_id,
+            ok=True,
+            view=review.view.model_copy(update={"state": expected}),
+        )
+
+    execution.fresh.side_effect = decide
+    result = session.decide(review, decision)
+    assert execution.fresh.call_count == 2
+    assert result.review is None
+    if refusal_code == "execution_unconfirmed":
+        assert result.proposal_uncertain
+        assert "No retry was sent" in result.message
+    elif refusal_code == "execution_expired":
+        assert "expired or was invalidated" in result.message
+    else:
+        assert f"{expected.value.title()} — no job was started" in result.message
+    if refusal_code is not None or decision == "deny":
+        assert result.approved_run is None
+        return
+
+    # Only the explicit Start below can consume the result of a confirmed approval.
+    target = result.approved_run
+    assert target is not None
+
+    def start(call: FreshExecutionCall) -> FreshExecutionReply:
+        assert call.operation == "start"
+        assert call.approval_id == approval_id
+        assert call.reviewed_manifest_digest == review.view.manifest_digest
+        return FreshExecutionReply(
+            request_id=call.request_id,
+            operation="start",
+            identity=review.daemon_id,
+            ok=True,
+            admission=ExecutionAdmission(
+                request_id=call.request_id,
+                project_id=review.view.project_id,
+                canonical_root=review.view.canonical_root,
+                approval_id=approval_id,
+                job_id=review.view.job_id,
+                manifest_digest=review.view.manifest_digest,
+                claim_state="claimed",
+                replayed=False,
+            ),
+        )
+
+    execution.fresh.side_effect = start
+    started = session.start_run(target)
+    assert execution.fresh.call_count == 3
+    assert "does not confirm the container started" in started.message
+
+    def inspect(call: FreshExecutionCall) -> FreshExecutionReply:
+        assert call.operation == "show"
+        assert call.approval_id == approval_id and call.reviewed_manifest_digest is None
+        return FreshExecutionReply(
+            request_id=call.request_id,
+            operation="show",
+            identity=review.daemon_id,
+            ok=True,
+            view=target.view.model_copy(
+                update={"state": AuthorityState.CONSUMED, "claim_state": "claimed"}
+            ),
+            completion_state="claim_only",
+        )
+
+    execution.fresh.side_effect = inspect
+    assert "Completion: claim_only" in session.inspect_run(target).message
+    assert execution.fresh.call_count == 4
+
+    execution.fresh.side_effect = OSError
+    unconfirmed = session.start_run(target)
+    assert unconfirmed.proposal_uncertain
+    assert "No retry was sent" in unconfirmed.message
+    assert execution.fresh.call_count == 5
+
+
+def test_unconfirmed_proposal_is_not_retried(tmp_path: Path) -> None:
+    execution = Mock(spec=FreshExecutionClient)
+    session = ConsoleSession(Mock(), Mock(), lambda: execution)
+
+    def refused(call: FreshExecutionCall) -> FreshExecutionReply:
+        return FreshExecutionReply(
+            request_id=call.request_id,
+            operation="propose",
+            ok=False,
+            error=fresh_execution_failure("execution_unconfirmed"),
+        )
+
+    execution.fresh.side_effect = refused
+    answer = session.propose_pytest(tmp_path)
+    assert execution.fresh.call_count == 1
+    assert answer.proposal_uncertain and answer.refresh_needed
+    assert "No retry was sent" in answer.message
+
+
+def test_qt_checks_connection_off_thread_and_disables_ask_when_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    widgets = pytest.importorskip("PySide6.QtWidgets")
+    from jeff.interfaces.desktop.window import ConsoleWindow
+
+    app = widgets.QApplication.instance() or widgets.QApplication([])
+    control = Mock(spec=RuntimeControl)
+    client = Mock(spec=ProjectClient)
+    check_thread: list[int] = []
+    completed = Event()
+
+    def stopped() -> ControlSuccess:
+        check_thread.append(get_ident())
+        completed.set()
+        return ControlSuccess.model_validate({"data": {"state": "stopped"}})
+
+    control.status.side_effect = stopped
+    window = ConsoleWindow(ConsoleSession(lambda: client, lambda: control))
+    try:
+        assert completed.wait(2)
+        deadline = monotonic() + 2
+        while window.pending is not None and monotonic() < deadline:
+            app.processEvents()
+            sleep(0.01)
+        assert window.pending is None
+        assert check_thread and check_thread[0] != get_ident()
+        assert "Disconnected" in window.connection.text()
+        assert not window.ask.isEnabled()
+        assert not window.request_tests.isEnabled()
+        assert not window.review_proposal.isEnabled()
+        assert not window.start_tests.isEnabled()
+        assert not window.inspect_job.isEnabled()
+        tabs = window.workspace.tabs
+        assert [tabs.tabText(i) for i in range(tabs.count())] == ["Console", "Jobs", "Inbox"]
+        tabs.setCurrentIndex(2)
+        assert tabs.currentWidget() is window.workspace.inbox_page
+        assert window.inbox_panel is None  # Disconnected navigation doesn't query the inbox.
+        tabs.setCurrentIndex(0)
+        assert tabs.currentIndex() == 0
+        from jeff.interfaces.desktop.icons import jeff_icon
+
+        app_icon, tray_icon = jeff_icon("app"), jeff_icon("tray")
+        assert not app_icon.pixmap(24, 24).isNull() and not app_icon.isMask()
+        assert not tray_icon.pixmap(24, 24).isNull() and tray_icon.isMask()
+        client.execute.assert_not_called()
+        control.start.assert_not_called()
+        control.stop.assert_not_called()
+    finally:
+        window.dispose()
+        window.window.close()

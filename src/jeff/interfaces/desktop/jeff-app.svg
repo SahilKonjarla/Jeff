@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Jeff app icon</title>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="#17334a"/>
+  <path fill="#75edcf" d="M20 13h24a8 8 0 0 1 8 8v17a8 8 0 0 1-8 8H29l-12 8v-9a8 8 0 0 1-5-7V21a8 8 0 0 1 8-8Z"/>
+  <path fill="none" stroke="#17334a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" d="M31 22h8m-2 0v11a6.5 6.5 0 0 1-13 0"/>
+</svg>
