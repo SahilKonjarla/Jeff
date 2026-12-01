@@ -10,10 +10,12 @@ from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ig
 
 from jeff.application.dispatch import ProjectClient
 from jeff.application.execution import FreshExecutionClient
+from jeff.application.execution.watch import JobNotification
 from jeff.application.projects import Failure
 from jeff.application.runtime import ControlSuccess, RuntimeControl
 
 from .icons import jeff_icon
+from .inbox import InboxResult
 from .mac_audio_capture import MicrophoneCapture
 from .inbox_window import build_inbox
 from .lifecycle import DesktopControls
@@ -44,6 +46,7 @@ class ConsoleWindow:
         start_runtime: Callable[[str], ControlSuccess | Failure] | None = None,
         *,
         voice_pipeline: VoicePipeline | None = None,
+        notification_read: Callable[[Path], InboxResult] | None = None,
     ) -> None:
         self.session = session
         self.daemon_stopped = False
@@ -108,6 +111,8 @@ class ConsoleWindow:
             self.worker,
             self.session.execution,
             lambda: self.project if self.connected and self.project_id is not None else None,
+            read=notification_read,
+            spoken=self._speak_notice if notification_read is not None else None,
         )
         layout.addWidget(self.notification_poll.quiet)
         self.voice = VoiceControls(
@@ -117,7 +122,11 @@ class ConsoleWindow:
             pipeline=voice_pipeline,
             scope=self.voice_scope,
             propose=self.request_voice_pytest if self.session.voice_proposal is not None else None,
+            quiet=self.notification_poll.quiet.isChecked,
+            spoken_notifications=notification_read is not None,
         )
+        self.voice.spoken.toggled.connect(self.notification_poll.reset)
+        self.notification_poll.quiet.toggled.connect(self.voice.mute_notification_if_needed)
         self.workspace.console.addWidget(self.voice)
         self.lifecycle = DesktopControls(
             self.window,
@@ -172,6 +181,9 @@ class ConsoleWindow:
         row.addWidget(label, 1)
         row.addWidget(button)
         return row
+
+    def _speak_notice(self, result: InboxResult, notice: JobNotification) -> None:
+        self.voice.speak_completion(result, notice)
 
     def voice_scope(self) -> VoiceScope | None:
         if self.connected and self.project and self.project_id and self.daemon_id:

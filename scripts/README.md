@@ -79,6 +79,12 @@ Voice never approves or starts anything, and
 Jeff does not read tracebacks or report excerpts aloud. The app does not pull models or
 retry in the cloud.
 
+**Speak completion alerts while disarmed** is off by default. It reads already-watched jobs
+from the existing inbox; use `jeff watch job <job-id>` on the same proof installation if
+a watch is needed. Only new notices are eligible. Quiet mode, No playback, arming, an active
+modal, or a scope change suppresses speech, with no backlog. Spoken delivery neither
+acknowledges the inbox nor opens the mic.
+
 ## M04 pytest runner image
 
 `pytest_job_runner.py` is copied into the declared Linux image at

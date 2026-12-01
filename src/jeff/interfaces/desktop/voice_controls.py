@@ -6,6 +6,9 @@ from typing import Protocol
 
 from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ignore]
 
+from jeff.application.execution.watch import JobNotification
+
+from .inbox import InboxResult
 from .mac_audio import DefaultInputStatus, MicrophonePermission, diagnose_microphone
 from .mac_audio_capture import MicrophoneCapture
 from .mac_hotkey import HotkeyUnavailable
@@ -58,6 +61,8 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         pipeline: VoicePipeline | None = None,
         scope: Callable[[], VoiceScope | None] = lambda: None,
         propose: Callable[[VoiceTestIntent], bool] | None = None,
+        quiet: Callable[[], bool] = lambda: False,
+        spoken_notifications: bool = False,
     ) -> None:
         super().__init__(window)
         self._window, self._shortcut, self._register = window, shortcut, register
@@ -65,6 +70,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         self._clock, self._wall = clock, wall
         self._pipeline, self._scope = pipeline, scope
         self._propose = propose
+        self._quiet = quiet
         self._proposal_available = False
         self._hold_scope: VoiceScope | None = None
         self._key_held = False
@@ -103,6 +109,11 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         self.proposal_button.clicked.connect(self._request_proposal)
         layout.addWidget(self.proposal_button)
         self.silent.setVisible(pipeline is not None)
+        self.spoken = QtWidgets.QCheckBox("Speak completion alerts while disarmed")
+        self.spoken.setVisible(spoken_notifications and pipeline is not None)
+        layout.addWidget(self.spoken)
+        self.spoken.toggled.connect(self.mute_notification_if_needed)
+        self.silent.toggled.connect(self.mute_notification_if_needed)
         self.arm_button.clicked.connect(self.arm)
         self.disarm_button.clicked.connect(self._operator_disarm)
         self._timer = QtCore.QTimer(self)
@@ -137,6 +148,9 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
             or not self._window.isVisible()
             or QtWidgets.QApplication.activeModalWidget() is not None
         ):
+            return
+        self._stop_notification()
+        if self._blocked:
             return
         problem = self._input_problem()
         if problem is not None:
@@ -212,7 +226,50 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
             pipeline.release(lambda: not capture.capture_may_be_open)
             self._render_speech(pipeline.state)
 
+    def speak_completion(self, result: InboxResult, notice: JobNotification) -> None:
+        pipeline, scope = self._pipeline, self._scope()
+        if not self._may_speak_notification() or pipeline is None or scope is None:
+            return
+        if result.daemon_id != scope.daemon_id or (
+            result.inbox is None or result.inbox.project_id != scope.project_id
+        ):
+            return
+        outcome = notice.outcome.replace("_", " ")
+        if pipeline.notify(scope, f"A watched job has finished. Result: {outcome}."):
+            self._last_poll, self._last_wall = self._clock(), self._wall()
+            self._timer.start()
+
+    def _may_speak_notification(self) -> bool:
+        return (
+            self.spoken.isChecked() and not self.silent.isChecked() and not self._quiet()
+            and self._registration is None and self._ready and not (self._blocked or self._disposed)
+            and self._window.isVisible() and QtWidgets.QApplication.activeModalWidget() is None
+        )
+
+    def mute_notification_if_needed(self) -> None:
+        if not self._may_speak_notification():
+            self._stop_notification()
+
+    def _stop_notification(self) -> None:
+        pipeline = self._pipeline
+        if pipeline is not None and pipeline.notification_active:
+            pipeline.cancel()
+            self._timer.stop()
+            if pipeline.state is VoiceState.CLEANUP_UNCONFIRMED:
+                self._render_speech(pipeline.state)
+
     def poll(self) -> None:
+        pipeline = self._pipeline
+        if pipeline is not None and pipeline.notification_active:
+            if not self._may_speak_notification() or not self._check_loop():
+                self._stop_notification()
+            else:
+                pipeline.poll(self._scope())
+                if not pipeline.notification_active:
+                    self._timer.stop()
+                    if pipeline.state is VoiceState.CLEANUP_UNCONFIRMED:
+                        self._render_speech(pipeline.state)
+            return
         capture = self._capture
         if self._registration is not None and capture is not None and self._check_loop():
             self._drive(capture.poll, checking_running=True)

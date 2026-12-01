@@ -70,8 +70,13 @@ def main() -> int:
         return 1
     os.environ["JEFF_DATA_DIR"], os.environ["JEFF_RUNTIME_DIR"] = str(data), str(runtime)
 
-    from jeff.bootstrap.runtime import create_project_client, create_runtime_controller
+    from jeff.bootstrap.runtime import (
+        create_fresh_execution_client,
+        create_project_client,
+        create_runtime_controller,
+    )
     from jeff.bootstrap.runtime.clients import fresh_for_instance
+    from jeff.interfaces.desktop.inbox import InboxResult, request_inbox
     from jeff.interfaces.desktop.mac_speech_playback import MacSpeechPlayback
     from jeff.interfaces.desktop.ollama_speech import OllamaSpeech
     from jeff.interfaces.desktop.session import ConsoleSession
@@ -111,6 +116,11 @@ def main() -> int:
             )
         return fresh_for_instance(call, instance)
 
+    def read_fixture_notifications(directory: Path) -> InboxResult:
+        if directory != fixture:
+            return InboxResult("Spoken notifications are limited to the synthetic fixture.")
+        return request_inbox(create_fresh_execution_client, directory, "watch.pending")
+
     console = ConsoleWindow(
         ConsoleSession(
             create_project_client,
@@ -119,6 +129,7 @@ def main() -> int:
             voice_review=request_fixture_action if speech_enabled else None,
         ),
         voice_pipeline=pipeline,
+        notification_read=read_fixture_notifications if speech_enabled else None,
     )
     console.window.setWindowTitle("Jeff Desktop Proof — isolated M07 check")
     status = QtWidgets.QLabel()

@@ -161,6 +161,7 @@ class VoicePipeline:
         self._timings: list[tuple[VoiceState, float]] = []
         self._timing_scope: VoiceScope | None = None
         self._test_intent: VoiceTestIntent | None = None
+        self.notification_active = False
         self._rate = 0
         self._audio = bytearray()
         self._overflow = False
@@ -195,6 +196,19 @@ class VoicePipeline:
         self._test_intent = None
         if self.state is VoiceState.TEST_INTENT:
             self.state = VoiceState.OFF
+
+    def notify(self, scope: VoiceScope, message: str) -> bool:
+        """Schedule only playback; no capture, intent routing, or command dispatch."""
+        synthesize = self._synthesize
+        if self.state not in (VoiceState.OFF, VoiceState.FAILED) or not self.can_start or (
+            synthesize is None
+        ):
+            return False
+        self._future = None
+        self._scope = scope
+        self.notification_active = True
+        self._submit(VoiceState.SYNTHESIZING, synthesize, message)
+        return self.notification_active
 
     def begin(self, scope: VoiceScope, sample_rate: int) -> bool:
         if not self.can_start or not 8_000 <= sample_rate <= 192_000:
@@ -352,6 +366,7 @@ class VoicePipeline:
             self._reset(VoiceState.OFF)
 
     def _reset(self, state: VoiceState) -> None:
+        self.notification_active = False
         self._scope = None
         self._audio.clear()
         self.state = state

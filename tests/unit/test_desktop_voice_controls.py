@@ -9,6 +9,8 @@ from uuid import uuid4
 
 import pytest
 
+from jeff.application.execution.watch import JobNotification, WatchInbox, notification_id_for
+from jeff.interfaces.desktop.inbox import InboxResult
 from jeff.interfaces.desktop.mac_hotkey import HotkeyUnavailable
 from jeff.interfaces.desktop.voice_capture import CaptureEvent
 from jeff.interfaces.desktop.voice_pipeline import VoicePipeline, VoiceScope
@@ -59,16 +61,19 @@ class Rig:
         self.capture = FakeCapture()
         self.scope = VoiceScope(Path("/fixture"), uuid4(), uuid4())
         self.propose = Mock(return_value=True)
+        self.play = Mock()
+        self.play.return_value.done.return_value = False
         self.worker = Mock(spec=Executor)
         self.worker.submit.return_value = Future[str]()
         self.pipeline = VoicePipeline(
-            self.worker, Mock(), Mock(), Mock(), preview_test_intent=True
+            self.worker, Mock(), Mock(), synthesize=Mock(), play=self.play, preview_test_intent=True
         )
         self.edge: Callable[[bool], None] = lambda _: None
         self.registered: list[Shortcut] = []
         self.closed = 0
         self.problem: str | None = None
         self.conflict = False
+        self.quiet = False
         self.now = 0.0
         self.voice: VoiceControls = VoiceControls(
             window,
@@ -81,6 +86,8 @@ class Rig:
             pipeline=self.pipeline,
             scope=lambda: self.scope,
             propose=self.propose,
+            quiet=lambda: self.quiet,
+            spoken_notifications=True,
         )
 
     def register(self, shortcut: Shortcut, edge: Callable[[bool], None]) -> "Rig":
@@ -251,6 +258,57 @@ def test_disarm_reports_cancellation_and_drops_late_reply(rig: Rig) -> None:
     rig.voice.poll()
     assert "Speech request canceled" in rig.voice.status.text()
     assert rig.voice.answer.text() == ""
+
+
+def notification(rig: Rig) -> tuple[InboxResult, JobNotification]:
+    job = uuid4()
+    notice = JobNotification(
+        job_id=job,
+        notification_id=notification_id_for(rig.scope.project_id, job),
+        outcome="passed",
+        exit_code=0,
+    )
+    inbox = WatchInbox(project_id=rig.scope.project_id, notifications=(notice,))
+    return InboxResult("pending", inbox, rig.scope.daemon_id), notice
+
+
+def test_spoken_notification_is_opt_in_and_never_arms_or_opens_mic(rig: Rig) -> None:
+    result, notice = notification(rig)
+    synthesis: Future[bytes] = Future()
+    rig.worker.submit.return_value = synthesis
+    rig.voice.set_ready(True)
+    rig.voice.speak_completion(result, notice)
+    rig.worker.submit.assert_not_called()
+    rig.voice.spoken.setChecked(True)
+    rig.voice.speak_completion(result, notice)
+    assert rig.pipeline.notification_active
+    rig.worker.submit.assert_called_once()
+    synthesis.set_result(b"WAV")
+    rig.voice.poll()
+    rig.play.assert_called_once_with(b"WAV")
+    assert not rig.registered and rig.capture.calls == 0
+    rig.quiet = True
+    rig.voice.mute_notification_if_needed()
+    rig.play.return_value.stop.assert_called_once()
+    assert not rig.pipeline.notification_active
+
+
+@pytest.mark.parametrize("block", ["armed", "no playback", "quiet", "replacement daemon"])
+def test_spoken_notification_drops_ineligible_delivery(rig: Rig, block: str) -> None:
+    result, notice = notification(rig)
+    rig.voice.set_ready(True)
+    rig.voice.spoken.setChecked(True)
+    if block == "armed":
+        rig.start()
+    elif block == "no playback":
+        rig.voice.silent.setChecked(True)
+    elif block == "quiet":
+        rig.quiet = True
+    else:
+        result = InboxResult(result.message, result.inbox, uuid4())
+    rig.voice.speak_completion(result, notice)
+    rig.worker.submit.assert_not_called()
+    rig.play.assert_not_called()
 
 
 def test_unconfirmed_closure_is_not_off_and_blocks_rearm(rig: Rig) -> None:
