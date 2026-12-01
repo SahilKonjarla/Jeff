@@ -3,9 +3,10 @@
 import re
 from collections.abc import Callable
 from concurrent.futures import Executor, Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from threading import Event
 from time import monotonic
 from typing import Protocol
 from uuid import UUID, uuid4
@@ -33,6 +34,17 @@ class VoiceTestIntent:
 
     scope: VoiceScope
     heard: str
+
+
+@dataclass(frozen=True)
+class RecognitionRequest:
+    scope: VoiceScope
+    cancelled: Event = field(default_factory=Event)
+    cloud_attempted: Event = field(default_factory=Event)
+    cloud_completed: Event = field(default_factory=Event)
+
+
+ScopedRecognizer = Callable[[RecognitionRequest, bytes, int], str]
 
 
 def spoken_branch(client: ProjectClient, scope: VoiceScope) -> str | None:
@@ -148,6 +160,7 @@ class VoicePipeline:
         preview_test_intent: bool = False,
         select_failures: Callable[[VoiceScope], Callable[[], str | None] | None] | None = None,
         measure: bool = False,
+        scoped_recognize: ScopedRecognizer | None = None,
         clock: Callable[[], float] = monotonic,
     ) -> None:
         self._worker, self._recognize, self._ask, self._speak = worker, recognize, ask, speak
@@ -157,6 +170,9 @@ class VoicePipeline:
         self._preview_test_intent = preview_test_intent
         self._select_failures = select_failures
         self._measure, self._clock = measure, clock
+        self._scoped_recognize = scoped_recognize
+        self._recognition_request: RecognitionRequest | None = None
+        self._transcribed: tuple[VoiceScope, bool] | None = None
         self._stage_timer: _StageTimer | None = None
         self._timings: list[tuple[VoiceState, float]] = []
         self._timing_scope: VoiceScope | None = None
@@ -189,7 +205,21 @@ class VoicePipeline:
     def timings_for(self, scope: VoiceScope | None) -> tuple[tuple[VoiceState, float], ...]:
         return tuple(self._timings) if scope is not None and scope == self._timing_scope else ()
 
+    def cloud_attempted_for(self, scope: VoiceScope | None) -> bool:
+        request = self._recognition_request
+        return request is not None and request.scope == scope and request.cloud_attempted.is_set()
+
+    def transcription_source_for(self, scope: VoiceScope | None) -> str | None:
+        result = self._transcribed
+        if result is not None and result[0] == scope:
+            return "OpenAI" if result[1] else "Local Ollama"
+        return None
+
     def clear_answer(self) -> None:
+        self._transcribed = None
+        if self._recognition_request is not None:
+            self._recognition_request.cancelled.set()
+            self._recognition_request = None
         self._timings.clear()
         self._timing_scope = None
         self._answer = None
@@ -248,13 +278,20 @@ class VoicePipeline:
         else:
             audio = bytes(self._audio)
             self._audio.clear()
-            self._submit(VoiceState.RECOGNIZING, self._recognize, audio, self._rate)
+            if self._scoped_recognize is not None and self._scope is not None:
+                request = RecognitionRequest(self._scope)
+                self._recognition_request = request
+                self._submit(VoiceState.RECOGNIZING, self._scoped_recognize, request, audio, self._rate)
+            else:
+                self._submit(VoiceState.RECOGNIZING, self._recognize, audio, self._rate)
 
     def poll(self, scope: VoiceScope | None, *, silent: bool = False) -> None:
         if (
             (self._answer is not None and self._answer[0] != scope)
             or (self._test_intent is not None and self._test_intent.scope != scope)
             or (self._timing_scope is not None and self._timing_scope != scope)
+            or (self._recognition_request is not None and self._recognition_request.scope != scope)
+            or (self._transcribed is not None and self._transcribed[0] != scope)
         ):
             self.clear_answer()
         if self._scope is not None and self._scope != scope:
@@ -288,6 +325,9 @@ class VoicePipeline:
             return
         if self.state is VoiceState.RECOGNIZING:
             scope = self._scope
+            if scope is not None and isinstance(result, str) and result.strip():
+                request = self._recognition_request
+                self._transcribed = (scope, request is not None and request.cloud_completed.is_set())
             if scope is not None and isinstance(result, str) and _is_branch_question(result):
                 self._submit(VoiceState.ASKING, self._ask, scope)
             elif (

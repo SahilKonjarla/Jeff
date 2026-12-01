@@ -44,11 +44,13 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
         submit: Callable[[Callable[[], ProjectAnswer]], None],
         choose_project: Callable[[], None],
         before_settings: Callable[[], None] = lambda: None,
+        voice_settings: Callable[[QtWidgets.QVBoxLayout], None] = lambda _: None,
     ) -> None:
         super().__init__(window)
         self.window, self.tray, self.quiet = window, tray, quiet
         self.start_runtime, self.control, self.submit = start_runtime, control, submit
         self.before_settings = before_settings
+        self.voice_settings = voice_settings
         self.allow_start = False
         self.allow_stop = False
         self.quitting = False
@@ -158,17 +160,30 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
         self.open_console()
         dialog = QtWidgets.QDialog(self.window)
         dialog.setWindowTitle("Jeff — Desktop settings")
+        dialog.setMinimumWidth(520)
         layout = QtWidgets.QVBoxLayout(dialog)
+        tabs = QtWidgets.QTabWidget(dialog)
+        general_page, voice_page = QtWidgets.QWidget(), QtWidgets.QWidget()
+        general_layout = QtWidgets.QVBoxLayout(general_page)
+        voice_layout = QtWidgets.QVBoxLayout(voice_page)
+        tabs.addTab(general_page, "General")
+        tabs.addTab(voice_page, "Voice")
+        layout.addWidget(tabs)
         quiet = QtWidgets.QCheckBox("Quiet mode for this desktop session")
         quiet.setEnabled(self.quiet.isEnabled())
         quiet.setChecked(self.quiet.isChecked())
         quiet.toggled.connect(self.quiet.setChecked)
-        layout.addWidget(quiet)
-        voice = ShortcutSettings(self.shortcut, self._select_shortcut)
-        layout.addWidget(voice)
-        layout.addWidget(
-            QtWidgets.QLabel("Database and execution settings are managed outside the desktop.")
+        general_layout.addWidget(quiet)
+        general_help = QtWidgets.QLabel(
+            "Database and execution settings are managed outside the desktop."
         )
+        general_help.setWordWrap(True)
+        general_layout.addWidget(general_help)
+        general_layout.addStretch()
+        voice = ShortcutSettings(self.shortcut, self._select_shortcut)
+        voice_layout.addWidget(voice)
+        self.voice_settings(voice_layout)
+        voice_layout.addStretch()
         done = QtWidgets.QPushButton("Done")
         done.clicked.connect(dialog.accept)
         layout.addWidget(done)

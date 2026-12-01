@@ -54,8 +54,9 @@ path from the same proof shell, passing the existing absolute, canonical install
 
 The app refuses missing paths or a data directory without the shared proof database marker.
 It uses the actual desktop console without daemon Start or a general execution client. Select
-`examples/sandbox-project`. If prompted, allow microphone access only when the requester
-is **Jeff Desktop Proof**; this grant is distinct from **Jeff M07 Mic Check**. Click
+`examples/sandbox-project`. If needed, open **Settings → Voice → Microphone diagnostics**
+and request microphone access. Allow it only when the requester is **Jeff Desktop Proof**;
+this grant is distinct from **Jeff M07 Mic Check**. Click
 **Arm hold to talk** separately, then try a short hold/release and check that hiding and reopening the
 console leaves capture disarmed. The ordinary desktop still never requests permission.
 
@@ -64,8 +65,8 @@ both path arguments. Have the exact `lfm3-audio:2b-mlx-bf16` model installed and
 running locally. Use a trusted local Ollama instance and disconnect off-host networking
 for the offline walkthrough. With the console armed, ask **“What branch am I on?”** and
 release. The proof sends only the released utterance to Ollama on loopback and speaks the
-verified branch reply from memory. **No playback** still shows Jeff’s answer in the
-console. It does not display the transcript. **Disarm** reports cancellation when it stops
+verified branch reply from memory. **No playback** under **Settings → Voice** still
+shows Jeff’s answer in the console. It does not display the transcript. **Disarm** reports cancellation when it stops
 pending speech or playback; a fresh hold can interrupt playback. **“Run the tests”**
 shows the interpreted request, selected project, and pytest profile in memory. If guarded
 execution is ready for the synthetic fixture, **Request proposal** asks the same daemon for
@@ -73,13 +74,24 @@ one proposal, then **Jobs** shows the returned exact Docker manifest. With separ
 operator approval for one fixture run, use **Review proposal** to approve or deny the exact
 digest. Approval does not start a job: click **Start approved run** and confirm separately.
 Once the job completes, hold again and ask **“Which ones failed?”** to hear the saved counts
-and bounded test names for that selected job. The Console shows transcription, lookup, and
-synthesis durations for the current utterance only; the probe does not write them to disk.
+and bounded test names for that selected job. The Console labels the transcription source.
+**Show timings** expands the current transcription, lookup, and synthesis durations; the
+probe does not write them to disk.
 Voice never approves or starts anything, and
 Jeff does not read tracebacks or report excerpts aloud. The app does not pull models or
-retry in the cloud.
+retry in the cloud. **Allow OpenAI transcription fallback** in **Settings → Voice** is
+off by default, limited to the synthetic project, and used only after an eligible local STT failure. Keep it off unless
+you explicitly want OpenAI to receive the whole released clip, including background speech.
+Speech local-only and offline modes block it. Playback still uses local Ollama.
 
-**Speak completion alerts while disarmed** is off by default. It reads already-watched jobs
+For this proof only, put a single `OPENAI_API_KEY` assignment in the checkout’s `.env.local`
+(or `.env` if the local file lacks that key). The file must be owned by you and not readable
+by other users (`chmod 600 .env.local` for the preferred file). Do not put the key in Git or
+chat. The proof reads it only when an authorized fallback needs it; no environment variables,
+other keys, or `.env.prod` are loaded. The operator confirmed one live OpenAI fallback
+returned a branch answer. The UI polish did not rerun this cloud check.
+
+**Speak completion alerts while disarmed** under **Settings → Voice** is off by default. It reads already-watched jobs
 from the existing inbox; use `jeff watch job <job-id>` on the same proof installation if
 a watch is needed. Only new notices are eligible. Quiet mode, No playback, arming, an active
 modal, or a scope change suppresses speech, with no backlog. Spoken delivery neither

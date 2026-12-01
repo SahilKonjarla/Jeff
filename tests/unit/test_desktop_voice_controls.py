@@ -65,8 +65,15 @@ class Rig:
         self.play.return_value.done.return_value = False
         self.worker = Mock(spec=Executor)
         self.worker.submit.return_value = Future[str]()
+        self.scoped_recognize = Mock()
         self.pipeline = VoicePipeline(
-            self.worker, Mock(), Mock(), synthesize=Mock(), play=self.play, preview_test_intent=True
+            self.worker,
+            Mock(),
+            Mock(),
+            synthesize=Mock(),
+            play=self.play,
+            preview_test_intent=True,
+            scoped_recognize=self.scoped_recognize,
         )
         self.edge: Callable[[bool], None] = lambda _: None
         self.registered: list[Shortcut] = []
@@ -196,10 +203,47 @@ def test_no_playback_shows_scoped_answer_but_not_transcript(rig: Rig) -> None:
     branch.set_result("The current branch is main.")
     rig.voice.poll()
     assert rig.voice.answer.text() == "Jeff: The current branch is main."
+    assert rig.voice.source.text() == "Transcribed by Local Ollama"
     assert "Mic OFF" in rig.voice.status.text()
     assert rig.worker.submit.call_count == 2
     rig.voice.set_ready(False)
     assert rig.voice.answer.text() == ""
+
+
+@pytest.mark.parametrize("success", [True, False])
+def test_cloud_provenance_distinguishes_attempt_from_completion(rig: Rig, success: bool) -> None:
+    recognized: Future[str] = Future()
+    rig.worker.submit.return_value = recognized
+    rig.start()
+    rig.capture.released_audio = (48_000, b"\x01\x00")
+    rig.edge(False)
+    rig.app.processEvents()
+    token = rig.worker.submit.call_args.args[1]
+    token.cloud_attempted.set()
+    rig.voice.poll()
+    assert rig.voice.source.text() == "Trying OpenAI transcription…"
+    if success:
+        token.cloud_completed.set()
+        recognized.set_result("an unsupported phrase")
+    else:
+        recognized.set_exception(OSError("Cloud request failed"))
+    rig.voice.poll()
+    assert rig.voice.source.text() == (
+        "Transcribed by OpenAI" if success else "OpenAI transcription did not complete"
+    )
+    rig.voice.disarm()
+    assert rig.voice.source.text() == ""
+
+
+def test_playback_preferences_live_in_voice_settings(rig: Rig) -> None:
+    widgets = pytest.importorskip("PySide6.QtWidgets")
+    dialog = widgets.QDialog(rig.window)
+    layout = widgets.QVBoxLayout(dialog)
+    rig.voice.add_settings(layout)
+    assert rig.voice.silent.isHidden() and rig.voice.spoken.isHidden()
+    for toggle in dialog.findChildren(widgets.QCheckBox):
+        toggle.setChecked(True)
+    assert rig.voice.silent.isChecked() and rig.voice.spoken.isChecked()
 
 
 def test_voice_test_request_shows_preview_but_sends_no_proposal(rig: Rig) -> None:

@@ -47,6 +47,7 @@ class ConsoleWindow:
         *,
         voice_pipeline: VoicePipeline | None = None,
         notification_read: Callable[[Path], InboxResult] | None = None,
+        voice_settings: Callable[[QtWidgets.QVBoxLayout], None] = lambda _: None,
     ) -> None:
         self.session = session
         self.daemon_stopped = False
@@ -128,6 +129,10 @@ class ConsoleWindow:
         self.voice.spoken.toggled.connect(self.notification_poll.reset)
         self.notification_poll.quiet.toggled.connect(self.voice.mute_notification_if_needed)
         self.workspace.console.addWidget(self.voice)
+        def configure_voice(layout: QtWidgets.QVBoxLayout) -> None:
+            self.voice.add_settings(layout)
+            voice_settings(layout)
+
         self.lifecycle = DesktopControls(
             self.window,
             self.notification_poll.alerts.tray,
@@ -136,7 +141,8 @@ class ConsoleWindow:
             self.session.control,
             self.submit,
             self.choose_project,
-            lambda: self.voice.disarm("Voice settings opened. Arm again to use the mic."),
+            lambda: self.voice.disarm("Settings opened. Arm again to use the mic."),
+            configure_voice,
         )
         layout.addLayout(self.lifecycle.row)
         self.stale = QtWidgets.QLabel(

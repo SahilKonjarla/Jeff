@@ -71,6 +71,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         self._pipeline, self._scope = pipeline, scope
         self._propose = propose
         self._quiet = quiet
+        self._spoken_available = spoken_notifications
         self._proposal_available = False
         self._hold_scope: VoiceScope | None = None
         self._key_held = False
@@ -80,8 +81,11 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         self._ready = self._blocked = self._disposed = False
         self._generation = 0
         self._awaiting_running = False
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        group = QtWidgets.QGroupBox("Voice")
+        outer.addWidget(group)
+        layout = QtWidgets.QVBoxLayout(group)
         row = QtWidgets.QHBoxLayout()
         layout.addLayout(row)
         self.status = QtWidgets.QLabel("Mic OFF · Connect and select a project to arm.")
@@ -92,8 +96,13 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         row.addWidget(self.status, 1)
         row.addWidget(self.arm_button)
         row.addWidget(self.disarm_button)
-        self.silent = QtWidgets.QCheckBox("No playback")
-        row.addWidget(self.silent)
+        self.silent = QtWidgets.QCheckBox("No playback", self)
+        self.silent.hide()
+        self.source = QtWidgets.QLabel()
+        self.source.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.source.setWordWrap(True)
+        self.source.hide()
+        layout.addWidget(self.source)
         self.answer = QtWidgets.QLabel()
         self.answer.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.answer.setWordWrap(True)
@@ -103,15 +112,19 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         self.timing.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.timing.setWordWrap(True)
         self.timing.hide()
+        self.details = QtWidgets.QToolButton()
+        self.details.setText("Show timings")
+        self.details.setCheckable(True)
+        self.details.hide()
+        self.details.toggled.connect(self._toggle_details)
+        layout.addWidget(self.details)
         layout.addWidget(self.timing)
         self.proposal_button = QtWidgets.QPushButton("Request proposal")
         self.proposal_button.hide()
         self.proposal_button.clicked.connect(self._request_proposal)
         layout.addWidget(self.proposal_button)
-        self.silent.setVisible(pipeline is not None)
-        self.spoken = QtWidgets.QCheckBox("Speak completion alerts while disarmed")
-        self.spoken.setVisible(spoken_notifications and pipeline is not None)
-        layout.addWidget(self.spoken)
+        self.spoken = QtWidgets.QCheckBox("Speak completion alerts while disarmed", self)
+        self.spoken.hide()
         self.spoken.toggled.connect(self.mute_notification_if_needed)
         self.silent.toggled.connect(self.mute_notification_if_needed)
         self.arm_button.clicked.connect(self.arm)
@@ -127,6 +140,25 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
             app.aboutToQuit.connect(self.dispose)
         self._sync()
 
+    def add_settings(self, layout: QtWidgets.QVBoxLayout) -> None:
+        if self._pipeline is None:
+            return
+        options = QtWidgets.QGroupBox("Voice output and notifications")
+        rows = QtWidgets.QVBoxLayout(options)
+        for selection, available in (
+            (self.silent, True), (self.spoken, self._spoken_available)
+        ):
+            if available:
+                toggle = QtWidgets.QCheckBox(selection.text())
+                toggle.setChecked(selection.isChecked())
+                toggle.toggled.connect(selection.setChecked)
+                rows.addWidget(toggle)
+        layout.addWidget(options)
+
+    def _toggle_details(self, expanded: bool) -> None:
+        self.details.setText("Hide timings" if expanded else "Show timings")
+        self.timing.setVisible(expanded and bool(self.timing.text()))
+
     def set_ready(self, ready: bool) -> None:
         if self._ready == ready:
             return
@@ -134,7 +166,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         if not ready:
             self.disarm("Connect and select a project to arm.")
         elif self._registration is None and not self._blocked:
-            self.status.setText("Mic OFF · Arm hold to talk to register the shortcut.")
+            self.status.setText(f"Mic OFF · Shortcut: {self._shortcut().label}.")
         self._sync()
 
     def _sync(self) -> None:
@@ -328,8 +360,22 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
             VoiceState.SYNTHESIZING: "Synthesis",
         }
         timings = pipeline.timings_for(scope) if pipeline is not None else ()
-        self.timing.setText(" · ".join(f"{labels[state]} {seconds:.2f}s" for state, seconds in timings))
-        self.timing.setVisible(bool(timings))
+        details = [f"{labels[state]} {seconds:.2f}s" for state, seconds in timings]
+        self.timing.setText(" · ".join(details))
+        self.details.setVisible(bool(details))
+        self._toggle_details(self.details.isChecked())
+        source = pipeline.transcription_source_for(scope) if pipeline is not None else None
+        route_label = ""
+        if source is not None:
+            route_label = f"Transcribed by {source}"
+        elif pipeline is not None and pipeline.cloud_attempted_for(scope):
+            route_label = (
+                "OpenAI transcription did not complete"
+                if pipeline.state is not VoiceState.RECOGNIZING
+                else "Trying OpenAI transcription…"
+            )
+        self.source.setText(route_label)
+        self.source.setVisible(bool(route_label))
 
     def _render_speech(self, state: VoiceState) -> None:
         if state is VoiceState.CLEANUP_UNCONFIRMED:

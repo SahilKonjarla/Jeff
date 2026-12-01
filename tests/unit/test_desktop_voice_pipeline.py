@@ -13,6 +13,7 @@ from jeff.application.dispatch import DispatchReply, ProjectCall, ProjectClient
 from jeff.application.questions import BranchAnswer, BranchData, QuestionSuccess
 from jeff.application.runtime import RuntimeIdentityData
 from jeff.interfaces.desktop.voice_pipeline import (
+    RecognitionRequest,
     VoicePipeline,
     VoiceScope,
     VoiceState,
@@ -170,6 +171,33 @@ def test_proof_timings_distinguish_stage_latency_and_clear_on_cancel() -> None:
     assert rig.pipeline.timings_for(None) == ()
     rig.pipeline.cancel()
     assert rig.pipeline.timings_for(rig.scope) == ()
+
+
+def test_scoped_recognition_reports_cloud_and_fences_token_on_cancel() -> None:
+    rig = Rig()
+    worker = Mock(spec=Executor)
+    worker.submit.side_effect = rig.submit
+    seen: list[RecognitionRequest] = []
+
+    def recognize(request: RecognitionRequest, audio: bytes, rate: int) -> str:
+        assert request.scope == rig.scope and rig.closed
+        assert (audio, rate) == (b"\x01\x00", 8_000)
+        seen.append(request)
+        request.cloud_attempted.set()
+        return "What branch am I on?"
+
+    rig.pipeline = VoicePipeline(
+        worker, rig.recognize, rig.ask, rig.speak, scoped_recognize=recognize
+    )
+    rig.release_audio()
+    rig.run_next()
+    assert rig.pipeline.cloud_attempted_for(rig.scope)
+    assert not rig.pipeline.cloud_attempted_for(None)
+    rig.pipeline.cancel()
+    assert seen[0].cancelled.is_set()
+    assert not rig.pipeline.cloud_attempted_for(rig.scope)
+    rig.pipeline.poll(rig.scope)
+    assert not rig.requests and not rig.spoken
 
 
 def test_replaced_scope_drops_completed_recognition_without_dispatching() -> None:

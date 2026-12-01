@@ -14,7 +14,12 @@ from jeff.application.execution import (
     fresh_execution_failure,
 )
 from jeff.interfaces.desktop.mac_audio import MicrophonePermission, diagnose_microphone
+from jeff.interfaces.desktop.openai_transcription import TranscriptionTransport
+from jeff.interfaces.desktop.openai_transcription_https import OpenAITranscriptionHTTPS
+from jeff.interfaces.desktop.speech_fallback import SpeechMode
+from scripts.m07_cloud_stt import ProofCloudSTT
 from scripts.m07_mic_check import PermissionGate, _bundle_request
+from scripts.m07_openai_credential import read_openai_key
 
 
 def _proof_paths(args: list[str]) -> tuple[Path, Path]:
@@ -49,7 +54,7 @@ def _proof_paths(args: list[str]) -> tuple[Path, Path]:
     return data, runtime
 
 
-def main() -> int:
+def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
     from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ignore]
 
     app = QtWidgets.QApplication(["Jeff Desktop Proof"])
@@ -87,6 +92,13 @@ def main() -> int:
     # go through the existing explicit review and Start controls for the synthetic fixture.
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jeff-proof-speech")
     ollama = OllamaSpeech()
+    root = Path(__file__).resolve().parent.parent
+    fixture = root / "examples" / "sandbox-project"
+    if speech_enabled and cloud_transport is None:
+        cloud_transport = OpenAITranscriptionHTTPS(lambda: read_openai_key(root))
+    cloud = ProofCloudSTT(
+        cloud_transport, ollama.transcribe, allowed_scope=lambda scope: scope.directory == fixture
+    )
     pipeline = (
         VoicePipeline(
             worker,
@@ -98,11 +110,11 @@ def main() -> int:
             preview_test_intent=True,
             select_failures=lambda scope: console.failure_lookup(scope),
             measure=True,
+            scoped_recognize=cloud.recognize if cloud.available else None,
         )
         if speech_enabled
         else None
     )
-    fixture = Path(__file__).resolve().parent.parent / "examples" / "sandbox-project"
 
     def request_fixture_action(call: FreshExecutionCall, instance: UUID) -> FreshExecutionReply:
         if call.directory != fixture or call.operation not in {
@@ -121,6 +133,70 @@ def main() -> int:
             return InboxResult("Spoken notifications are limited to the synthetic fixture.")
         return request_inbox(create_fresh_execution_client, directory, "watch.pending")
 
+    def add_proof_voice_settings(layout: QtWidgets.QVBoxLayout) -> None:
+        if speech_enabled:
+            routing = QtWidgets.QGroupBox("Speech routing")
+            routes = QtWidgets.QVBoxLayout(routing)
+            modes = (SpeechMode.STANDARD, SpeechMode.LOCAL_ONLY, SpeechMode.OFFLINE)
+            mode = QtWidgets.QComboBox()
+            mode.setAccessibleName("Speech routing mode")
+            mode.addItems(["Standard", "Local only", "Offline"])
+            mode.setCurrentIndex(modes.index(cloud.policy().mode))
+            routes.addWidget(mode)
+            cloud_stt = QtWidgets.QCheckBox("Allow OpenAI transcription fallback")
+            cloud_stt.setChecked(cloud.policy().cloud_stt)
+            cloud_stt.setEnabled(cloud.available)
+            routes.addWidget(cloud_stt)
+            help_text = QtWidgets.QLabel(
+                "Ollama is tried first. In Standard mode only, an eligible local failure "
+                "can send the whole released clip to OpenAI, including background speech. "
+                "Playback stays local."
+            )
+            help_text.setWordWrap(True)
+            routes.addWidget(help_text)
+            layout.addWidget(routing)
+
+            def update_route() -> None:
+                cloud.configure(modes[mode.currentIndex()], opted_in=cloud_stt.isChecked())
+
+            cloud_stt.toggled.connect(update_route)
+            mode.currentIndexChanged.connect(update_route)
+
+        diagnostics = QtWidgets.QGroupBox("Microphone diagnostics")
+        rows = QtWidgets.QVBoxLayout(diagnostics)
+        status = QtWidgets.QLabel()
+        status.setWordWrap(True)
+        request = QtWidgets.QPushButton("Request microphone access")
+        rows.addWidget(status)
+        rows.addWidget(request)
+        layout.addWidget(diagnostics)
+        timer = QtCore.QTimer(diagnostics)
+        timer.setInterval(500)
+
+        def refresh() -> None:
+            result = diagnose_microphone()
+            permission = result.permission
+            request.setVisible(gate.can_request(permission))
+            status.setText(
+                f"Permission: {permission.value.replace('_', ' ')}\n"
+                f"Input: {result.input_name or result.input_status.value.replace('_', ' ')}"
+            )
+            if permission is not MicrophonePermission.NOT_DETERMINED:
+                timer.stop()
+
+        def ask_permission() -> None:
+            if gate.request(diagnose_microphone().permission):
+                timer.start()
+                refresh()
+            else:
+                request.setEnabled(False)
+                status.setText("Permission request refused. No capture attempted.")
+
+        status.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        request.clicked.connect(ask_permission)
+        timer.timeout.connect(refresh)
+        refresh()
+
     console = ConsoleWindow(
         ConsoleSession(
             create_project_client,
@@ -130,39 +206,9 @@ def main() -> int:
         ),
         voice_pipeline=pipeline,
         notification_read=read_fixture_notifications if speech_enabled else None,
+        voice_settings=add_proof_voice_settings,
     )
     console.window.setWindowTitle("Jeff Desktop Proof — isolated M07 check")
-    status = QtWidgets.QLabel()
-    request = QtWidgets.QPushButton("Request microphone access")
-    row = QtWidgets.QHBoxLayout()
-    row.addWidget(status, 1)
-    row.addWidget(request)
-    console.workspace.root.insertLayout(0, row)
-    if speech_enabled:
-        console.workspace.root.insertWidget(
-            1, QtWidgets.QLabel("Local speech proof: released audio goes to Ollama on this Mac.")
-        )
-    timer = QtCore.QTimer(console.window)
-    timer.setInterval(500)
-
-    def refresh() -> None:
-        permission = diagnose_microphone().permission
-        request.setVisible(gate.can_request(permission))
-        status.setText(f"Desktop proof microphone permission: {permission.value}")
-        if permission is not MicrophonePermission.NOT_DETERMINED:
-            timer.stop()
-
-    def ask_permission() -> None:
-        if gate.request(diagnose_microphone().permission):
-            timer.start()
-            refresh()
-        else:
-            request.setEnabled(False)
-            status.setText("Permission request refused. No capture attempted.")
-
-    request.clicked.connect(ask_permission)
-    timer.timeout.connect(refresh)
-    refresh()
     console.window.show()
     try:
         return int(app.exec())

@@ -8,6 +8,8 @@ import threading
 import uuid
 import wave
 
+from .speech_fallback import LocalEngineFailure
+
 MODEL = "lfm3-audio:2b-mlx-bf16"
 MODEL_DIGEST = "d950f68bfdd86a242d0dfe323e0663648e4e60ee6e32f19d0f2e94f2c772c332"
 _TIMEOUT = 20.0
@@ -53,7 +55,13 @@ class OllamaSpeech:
             with self._lock:
                 if generation != self._generation:
                     raise SpeechUnavailable("Speech request cancelled")
-            connection.connect()
+            try:
+                connection.connect()
+            except (ConnectionRefusedError, TimeoutError):
+                with self._lock:
+                    if generation != self._generation:
+                        raise SpeechUnavailable("Speech request cancelled") from None
+                raise LocalEngineFailure("Local Ollama is unavailable") from None
             with self._lock:
                 if generation != self._generation:
                     raise SpeechUnavailable("Speech request cancelled")
@@ -61,6 +69,11 @@ class OllamaSpeech:
             headers = {"Content-Type": content_type} if body is not None else {}
             connection.request("POST" if body is not None else "GET", path, body, headers)
             with connection.getresponse() as response:
+                if response.status in {500, 502, 503, 504}:
+                    with self._lock:
+                        if generation != self._generation:
+                            raise SpeechUnavailable("Speech request cancelled")
+                    raise LocalEngineFailure("Local Ollama engine failed")
                 if response.status != 200:
                     raise SpeechUnavailable(f"Local Ollama returned HTTP {response.status}")
                 data = response.read(cap + 1)
@@ -79,11 +92,12 @@ class OllamaSpeech:
         with self._lock:
             generation = self._generation
         reply = json.loads(self._request(generation, "/api/tags", None, "", 262_144))
-        if not any(
-            row.get("name") == MODEL
-            and row.get("digest") == MODEL_DIGEST
-            and {"audio", "speech"}.issubset(row.get("capabilities") or [])
-            for row in reply["models"]
+        matches = [row for row in reply["models"] if row.get("name") == MODEL]
+        if not matches:
+            raise LocalEngineFailure("The pinned speech model is not installed in local Ollama")
+        if len(matches) != 1 or not (
+            matches[0].get("digest") == MODEL_DIGEST
+            and {"audio", "speech"}.issubset(matches[0].get("capabilities") or [])
         ):
             raise SpeechUnavailable("The pinned speech model is not installed in local Ollama")
         return generation
