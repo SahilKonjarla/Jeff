@@ -58,9 +58,12 @@ class Rig:
         self.app, self.window = app, window
         self.capture = FakeCapture()
         self.scope = VoiceScope(Path("/fixture"), uuid4(), uuid4())
+        self.propose = Mock(return_value=True)
         self.worker = Mock(spec=Executor)
         self.worker.submit.return_value = Future[str]()
-        self.pipeline = VoicePipeline(self.worker, Mock(), Mock(), Mock())
+        self.pipeline = VoicePipeline(
+            self.worker, Mock(), Mock(), Mock(), preview_test_intent=True
+        )
         self.edge: Callable[[bool], None] = lambda _: None
         self.registered: list[Shortcut] = []
         self.closed = 0
@@ -77,6 +80,7 @@ class Rig:
             wall=lambda: self.now,
             pipeline=self.pipeline,
             scope=lambda: self.scope,
+            propose=self.propose,
         )
 
     def register(self, shortcut: Shortcut, edge: Callable[[bool], None]) -> "Rig":
@@ -189,6 +193,46 @@ def test_no_playback_shows_scoped_answer_but_not_transcript(rig: Rig) -> None:
     assert rig.worker.submit.call_count == 2
     rig.voice.set_ready(False)
     assert rig.voice.answer.text() == ""
+
+
+def test_voice_test_request_shows_preview_but_sends_no_proposal(rig: Rig) -> None:
+    recognized: Future[str] = Future()
+    rig.worker.submit.return_value = recognized
+    rig.start()
+    rig.capture.released_audio = (48_000, b"\x01\x00")
+    rig.edge(False)
+    rig.app.processEvents()
+    recognized.set_result("Run the tests.")
+    rig.voice.poll()
+    assert "Heard: Run the tests." in rig.voice.answer.text()
+    assert "Project: /fixture" in rig.voice.answer.text()
+    assert "Profile: pytest" in rig.voice.answer.text()
+    assert "No proposal was sent" in rig.voice.answer.text()
+    assert not rig.voice.proposal_button.isEnabled()
+    rig.propose.assert_not_called()
+    rig.worker.submit.assert_called_once()
+    rig.scope = VoiceScope(rig.scope.directory, rig.scope.project_id, uuid4())
+    rig.voice.poll()
+    assert rig.voice.answer.text() == ""
+    rig.worker.submit.assert_called_once()
+
+
+def test_request_button_consumes_current_voice_intent_once(rig: Rig) -> None:
+    recognized: Future[str] = Future()
+    rig.worker.submit.return_value = recognized
+    rig.start()
+    rig.capture.released_audio = (48_000, b"\x01\x00")
+    rig.edge(False)
+    rig.app.processEvents()
+    recognized.set_result("Run the tests.")
+    rig.voice.poll()
+    rig.voice.set_proposal_available(True)
+    rig.voice.proposal_button.click()
+    rig.voice.proposal_button.click()
+    rig.propose.assert_called_once()
+    intent = rig.propose.call_args.args[0]
+    assert intent.scope == rig.scope and intent.heard == "Run the tests."
+    assert not rig.voice.proposal_button.isEnabled() and not rig.voice.answer.text()
 
 
 def test_disarm_reports_cancellation_and_drops_late_reply(rig: Rig) -> None:

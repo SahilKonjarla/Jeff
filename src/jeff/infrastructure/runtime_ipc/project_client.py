@@ -218,7 +218,9 @@ class RuntimeProjectClient:
         except ControlFault as error:
             return refused(control_failure(error.code))
 
-    def fresh(self, call: FreshExecutionCall) -> FreshExecutionReply:
+    def fresh(
+        self, call: FreshExecutionCall, *, expected_instance_id: UUID | None = None
+    ) -> FreshExecutionReply:
         deadline = time.monotonic() + DEFAULT_RUNTIME_LIMITS.request_seconds
 
         def refused(error: Failure, identity: UUID | None = None) -> FreshExecutionReply:
@@ -242,9 +244,17 @@ class RuntimeProjectClient:
         try:
             with self._connect(deadline) as connection:
                 try:
+                    if (
+                        expected_instance_id is not None
+                        and connection.identity.instance_id != expected_instance_id
+                    ):
+                        return refused(
+                            control_failure("runtime_ownership_unconfirmed"),
+                            connection.identity.instance_id,
+                        )
                     request = FreshExecutionRequest(
                         call=call,
-                        expected_instance_id=connection.identity.instance_id,
+                        expected_instance_id=expected_instance_id or connection.identity.instance_id,
                         remaining_ms=max(1, int(ipc._remaining(deadline) * 1000)),
                     )
                     reply = self._exchange(connection, request, FreshExecutionReply)

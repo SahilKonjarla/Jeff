@@ -9,8 +9,9 @@ from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ig
 from .mac_audio import DefaultInputStatus, MicrophonePermission, diagnose_microphone
 from .mac_audio_capture import MicrophoneCapture
 from .mac_hotkey import HotkeyUnavailable
+from .session import PYTEST_INPUTS, PYTEST_PROFILE
 from .voice_capture import CaptureEvent
-from .voice_pipeline import VoicePipeline, VoiceScope, VoiceState
+from .voice_pipeline import VoicePipeline, VoiceScope, VoiceState, VoiceTestIntent
 from .voice_shortcut import Shortcut
 from .voice_shortcut_settings import Registration, _register_on_cocoa
 
@@ -56,12 +57,15 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         wall: Callable[[], float] = time,
         pipeline: VoicePipeline | None = None,
         scope: Callable[[], VoiceScope | None] = lambda: None,
+        propose: Callable[[VoiceTestIntent], bool] | None = None,
     ) -> None:
         super().__init__(window)
         self._window, self._shortcut, self._register = window, shortcut, register
         self._capture_factory, self._input_problem = capture, input_problem
         self._clock, self._wall = clock, wall
         self._pipeline, self._scope = pipeline, scope
+        self._propose = propose
+        self._proposal_available = False
         self._hold_scope: VoiceScope | None = None
         self._key_held = False
         self._last_poll = self._last_wall = 0.0
@@ -89,6 +93,15 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         self.answer.setWordWrap(True)
         self.answer.hide()
         layout.addWidget(self.answer)
+        self.timing = QtWidgets.QLabel()
+        self.timing.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.timing.setWordWrap(True)
+        self.timing.hide()
+        layout.addWidget(self.timing)
+        self.proposal_button = QtWidgets.QPushButton("Request proposal")
+        self.proposal_button.hide()
+        self.proposal_button.clicked.connect(self._request_proposal)
+        layout.addWidget(self.proposal_button)
         self.silent.setVisible(pipeline is not None)
         self.arm_button.clicked.connect(self.arm)
         self.disarm_button.clicked.connect(self._operator_disarm)
@@ -211,10 +224,55 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
                     self._render_speech(pipeline.state)
                 self._render_answer()
 
+    def set_proposal_available(self, available: bool) -> None:
+        self._proposal_available = available
+        self._render_answer()
+
+    def _request_proposal(self) -> None:
+        pipeline = self._pipeline
+        intent = pipeline.test_intent_for(self._scope()) if pipeline is not None else None
+        if (
+            intent is None or pipeline is None or self._propose is None
+            or not self.proposal_button.isEnabled() or not self._proposal_available
+        ):
+            return
+        pipeline.clear_answer()
+        self._render_answer()
+        if self._propose(intent):
+            self.status.setText("Mic OFF · Proposal requested. See Jobs for the result.")
+        else:
+            self.status.setText("Mic OFF · Proposal not sent. Ask again after refreshing.")
+
     def _render_answer(self) -> None:
-        text = self._pipeline.answer_for(self._scope()) if self._pipeline is not None else None
-        self.answer.setText(f"Jeff: {text}" if text else "")
-        self.answer.setVisible(bool(text))
+        scope = self._scope()
+        pipeline = self._pipeline
+        text = pipeline.answer_for(scope) if pipeline is not None else None
+        intent = pipeline.test_intent_for(scope) if pipeline is not None else None
+        display = f"Jeff: {text}" if text else ""
+        if intent is not None:
+            display = (
+                f"Heard: {intent.heard}\n"
+                f"Project: {intent.scope.directory}\n"
+                f"Profile: {PYTEST_PROFILE} · Inputs: {', '.join(PYTEST_INPUTS)}\n"
+                "Preview only. No proposal was sent, and nothing was approved or started."
+            )
+            if self._propose is not None:
+                display += (
+                    "\nRequest only after reviewing these inputs as non-secret public data. "
+                    "Inputs and arguments may persist."
+                )
+        self.proposal_button.setVisible(intent is not None and self._propose is not None)
+        self.proposal_button.setEnabled(intent is not None and self._proposal_available)
+        self.answer.setText(display)
+        self.answer.setVisible(bool(display))
+        labels = {
+            VoiceState.RECOGNIZING: "Transcription",
+            VoiceState.ASKING: "Jeff lookup",
+            VoiceState.SYNTHESIZING: "Synthesis",
+        }
+        timings = pipeline.timings_for(scope) if pipeline is not None else ()
+        self.timing.setText(" · ".join(f"{labels[state]} {seconds:.2f}s" for state, seconds in timings))
+        self.timing.setVisible(bool(timings))
 
     def _render_speech(self, state: VoiceState) -> None:
         if state is VoiceState.CLEANUP_UNCONFIRMED:
@@ -226,7 +284,8 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
             VoiceState.ASKING: "Asking Jeff about the current branch…",
             VoiceState.SYNTHESIZING: "Generating the spoken reply locally…",
             VoiceState.SPEAKING: "Speaking · Press the shortcut to interrupt.",
-            VoiceState.UNSUPPORTED: "Try: What branch am I on?",
+            VoiceState.TEST_INTENT: "Review the interpreted test request below.",
+            VoiceState.UNSUPPORTED: "That phrase isn’t supported by this voice proof.",
             VoiceState.FAILED: "Local speech unavailable. Check the pinned Ollama model.",
         }
         self.status.setText(f"Mic OFF · {messages.get(state, 'Ready for a fresh press.')}")

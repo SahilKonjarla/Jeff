@@ -6,7 +6,13 @@ import stat
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from uuid import UUID
 
+from jeff.application.execution import (
+    FreshExecutionCall,
+    FreshExecutionReply,
+    fresh_execution_failure,
+)
 from jeff.interfaces.desktop.mac_audio import MicrophonePermission, diagnose_microphone
 from scripts.m07_mic_check import PermissionGate, _bundle_request
 
@@ -65,14 +71,15 @@ def main() -> int:
     os.environ["JEFF_DATA_DIR"], os.environ["JEFF_RUNTIME_DIR"] = str(data), str(runtime)
 
     from jeff.bootstrap.runtime import create_project_client, create_runtime_controller
+    from jeff.bootstrap.runtime.clients import fresh_for_instance
     from jeff.interfaces.desktop.mac_speech_playback import MacSpeechPlayback
     from jeff.interfaces.desktop.ollama_speech import OllamaSpeech
     from jeff.interfaces.desktop.session import ConsoleSession
     from jeff.interfaces.desktop.voice_pipeline import VoicePipeline, spoken_branch
     from jeff.interfaces.desktop.window import ConsoleWindow
 
-    # Use the actual console and authenticated daemon observation. Do not provide Start or
-    # an execution client: the already-running disposable daemon suffices for this proof.
+    # Keep daemon Start and general execution out of the proof. The only job mutations
+    # go through the existing explicit review and Start controls for the synthetic fixture.
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jeff-proof-speech")
     ollama = OllamaSpeech()
     pipeline = (
@@ -83,12 +90,35 @@ def main() -> int:
             synthesize=ollama.synthesize,
             play=MacSpeechPlayback,
             cancel_work=ollama.cancel,
+            preview_test_intent=True,
+            select_failures=lambda scope: console.failure_lookup(scope),
+            measure=True,
         )
         if speech_enabled
         else None
     )
+    fixture = Path(__file__).resolve().parent.parent / "examples" / "sandbox-project"
+
+    def request_fixture_action(call: FreshExecutionCall, instance: UUID) -> FreshExecutionReply:
+        if call.directory != fixture or call.operation not in {
+            "propose", "approve", "deny", "start", "show", "tests.results",
+        }:
+            return FreshExecutionReply(
+                ok=False,
+                request_id=call.request_id,
+                operation=call.operation,
+                error=fresh_execution_failure("execution_unavailable"),
+            )
+        return fresh_for_instance(call, instance)
+
     console = ConsoleWindow(
-        ConsoleSession(create_project_client, create_runtime_controller), voice_pipeline=pipeline
+        ConsoleSession(
+            create_project_client,
+            create_runtime_controller,
+            voice_proposal=request_fixture_action if speech_enabled else None,
+            voice_review=request_fixture_action if speech_enabled else None,
+        ),
+        voice_pipeline=pipeline,
     )
     console.window.setWindowTitle("Jeff Desktop Proof — isolated M07 check")
     status = QtWidgets.QLabel()

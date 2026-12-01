@@ -30,10 +30,10 @@ class Workspace:
         self.tabs = QtWidgets.QTabWidget(window)
         self.tabs.setDocumentMode(True)
         self.console, console_page = self._add_tab("Console")
-        self.jobs, jobs_page = self._add_tab("Jobs")
+        self.jobs, self.jobs_page = self._add_tab("Jobs")
         self.inbox, self.inbox_page = self._add_tab("Inbox")
         console_page.setAccessibleName("Project conversation")
-        jobs_page.setAccessibleName("Job review and results")
+        self.jobs_page.setAccessibleName("Job review and results")
         self.inbox_page.setAccessibleName("Project notifications")
 
     def _add_tab(self, name: str) -> tuple[QtWidgets.QVBoxLayout, QtWidgets.QWidget]:

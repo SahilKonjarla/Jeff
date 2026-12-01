@@ -1,8 +1,16 @@
 """Lazy location and public client factories; no installation selection at import time."""
 
+from uuid import UUID
+
 from jeff.application.diagnostics import RuntimeDiagnostics
 from jeff.application.dispatch import ActivityClient, ProjectClient
-from jeff.application.execution import ExecutionCancelClient, ExecutionClient, FreshExecutionClient
+from jeff.application.execution import (
+    ExecutionCancelClient,
+    ExecutionClient,
+    FreshExecutionCall,
+    FreshExecutionClient,
+    FreshExecutionReply,
+)
 from jeff.application.runtime import RuntimeControl, RuntimeLayout
 
 from .. import runtime as _runtime
@@ -70,6 +78,13 @@ def create_cancellation_client() -> ExecutionCancelClient:
 def create_fresh_execution_client() -> FreshExecutionClient:
     """Fresh RPC client only; constructing it never enables a daemon backend."""
     return _runtime.RuntimeProjectClient(_runtime._selected_layout)
+
+
+def fresh_for_instance(call: FreshExecutionCall, instance: UUID) -> FreshExecutionReply:
+    """Use the authenticated daemon bound to the displayed proof scope."""
+    return _runtime.RuntimeProjectClient(_runtime._selected_layout).fresh(
+        call, expected_instance_id=instance
+    )
 
 
 def create_activity_client() -> ActivityClient:

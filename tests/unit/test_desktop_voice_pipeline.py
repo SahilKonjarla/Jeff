@@ -105,6 +105,73 @@ def test_other_transcripts_cannot_reach_dispatch(text: str) -> None:
     assert rig.pipeline.state is VoiceState.UNSUPPORTED and rig.tasks == []
 
 
+@pytest.mark.parametrize("text", ["Approve", "Start the run", "Run the tests and approve"])
+def test_test_preview_rejects_spoken_authority_or_compound_requests(text: str) -> None:
+    rig = Rig()
+    rig.transcript = text
+    worker = Mock(spec=Executor)
+    worker.submit.side_effect = rig.submit
+    rig.pipeline = VoicePipeline(
+        worker, rig.recognize, rig.ask, rig.speak, preview_test_intent=True
+    )
+    rig.release_audio()
+    rig.run_next()
+    rig.pipeline.poll(rig.scope)
+    assert rig.pipeline.state is VoiceState.UNSUPPORTED
+    assert rig.pipeline.test_intent_for(rig.scope) is None
+    assert not rig.tasks and not rig.requests and not rig.spoken
+
+
+def test_failure_followup_uses_the_selected_job_reader_without_proposal() -> None:
+    rig = Rig()
+    rig.transcript = "Which ones failed?"
+    worker = Mock(spec=Executor)
+    worker.submit.side_effect = rig.submit
+    lookup = Mock(return_value="1 failed and 1 passed.")
+    select = Mock(return_value=lookup)
+    rig.pipeline = VoicePipeline(
+        worker, rig.recognize, rig.ask, rig.speak, select_failures=select
+    )
+    rig.release_audio()
+    rig.run_next()
+    rig.pipeline.poll(rig.scope)
+    select.assert_called_once_with(rig.scope)
+    lookup.assert_not_called()
+    rig.run_next()
+    rig.pipeline.poll(rig.scope)
+    assert rig.spoken == ["1 failed and 1 passed."]
+    assert rig.requests == [] and rig.pipeline.test_intent_for(rig.scope) is None
+
+
+def test_proof_timings_distinguish_stage_latency_and_clear_on_cancel() -> None:
+    rig = Rig()
+    worker = Mock(spec=Executor)
+    worker.submit.side_effect = rig.submit
+    ticks = iter([1.0, 1.8, 2.0, 2.125, 3.0, 5.5])
+    rig.pipeline = VoicePipeline(
+        worker,
+        rig.recognize,
+        rig.ask,
+        synthesize=lambda _: b"WAV",
+        play=lambda _: rig.player,
+        measure=True,
+        clock=lambda: next(ticks),
+    )
+    rig.release_audio()
+    assert rig.pipeline.timings_for(rig.scope) == ()
+    for _ in range(3):
+        rig.run_next()
+        rig.pipeline.poll(rig.scope)
+    timings = rig.pipeline.timings_for(rig.scope)
+    assert [state for state, _ in timings] == [
+        VoiceState.RECOGNIZING, VoiceState.ASKING, VoiceState.SYNTHESIZING,
+    ]
+    assert [seconds for _, seconds in timings] == pytest.approx([0.8, 0.125, 2.5])
+    assert rig.pipeline.timings_for(None) == ()
+    rig.pipeline.cancel()
+    assert rig.pipeline.timings_for(rig.scope) == ()
+
+
 def test_replaced_scope_drops_completed_recognition_without_dispatching() -> None:
     rig = Rig()
     rig.release_audio()

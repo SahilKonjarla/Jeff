@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 
@@ -30,7 +31,7 @@ from .session import (
     ProjectAnswer,
 )
 from .voice_controls import VoiceControls
-from .voice_pipeline import VoicePipeline, VoiceScope
+from .voice_pipeline import VoicePipeline, VoiceScope, VoiceTestIntent, spoken_test_failures
 from .workspace import Workspace
 
 
@@ -115,6 +116,7 @@ class ConsoleWindow:
             capture=lambda: MicrophoneCapture(retain_audio=voice_pipeline is not None),
             pipeline=voice_pipeline,
             scope=self.voice_scope,
+            propose=self.request_voice_pytest if self.session.voice_proposal is not None else None,
         )
         self.workspace.console.addWidget(self.voice)
         self.lifecycle = DesktopControls(
@@ -188,20 +190,23 @@ class ConsoleWindow:
         voice_ready = self.connected and self.project_id is not None
         self.voice.set_ready(voice_ready)
         project_ready = idle and voice_ready
+        proposal_ready = project_ready and self.can_propose and not self.proposal_uncertain
+        self.voice.set_proposal_available(proposal_ready and self.session.voice_proposal is not None)
         self.ask.setEnabled(project_ready)
+        has_execution = self.session.execution is not None
+        can_review = has_execution or self.session.voice_review is not None
         self.review_proposal.setEnabled(
-            project_ready and self.can_propose and self.review is not None
+            project_ready and can_review and self.can_propose and self.review is not None
         )
-        self.request_tests.setEnabled(
-            project_ready and self.can_propose and not self.proposal_uncertain
-        )
+        self.request_tests.setEnabled(proposal_ready and has_execution)
         self.start_tests.setEnabled(
             project_ready
+            and can_review
             and self.can_propose
             and self.approved_run is not None
             and not self.proposal_uncertain
         )
-        self.inspect_job.setEnabled(project_ready and self.job_target is not None)
+        self.inspect_job.setEnabled(project_ready and can_review and self.job_target is not None)
         self.follow_logs.setEnabled(
             project_ready and self.job_target is not None and self.session.execution is not None
         )
@@ -279,6 +284,37 @@ class ConsoleWindow:
             self.answer.setPlainText("Waiting for Jeff…")
             self.submit(lambda: self.session.branch(project))
 
+    def request_voice_pytest(self, intent: VoiceTestIntent) -> bool:
+        if (
+            self.pending is not None
+            or self.session.voice_proposal is None
+            or not self.can_propose
+            or self.proposal_uncertain
+            or self.voice_scope() != intent.scope
+        ):
+            return False
+
+        def request() -> ProjectAnswer:
+            result = self.session.propose_pytest(intent.scope.directory, voice_scope=intent.scope)
+            if result.review is not None:
+                return replace(
+                    result,
+                    message=(
+                        f"Heard: {intent.heard}\n\n{result.message}\n\n"
+                        f"{review_summary(result.review.view)}\n\n"
+                        "Use Review proposal to decide. Nothing was approved or started.\n\n"
+                        "Full Docker manifest (read-only):\n"
+                        f"{result.review.view.manifest.model_dump_json(indent=2)}"
+                    ),
+                )
+            return result
+
+        self.review = self.approved_run = None
+        self.workspace.tabs.setCurrentWidget(self.workspace.jobs_page)
+        self.job_answer.setPlainText("Requesting a proposal…")
+        self.submit(request, job=True)
+        return True
+
     def request_pytest(self) -> None:
         project = self.project
         if project is None or not self.request_tests.isEnabled():
@@ -330,6 +366,18 @@ class ConsoleWindow:
             self.job_target = target
             self.job_answer.setPlainText("Submitting Start…")
             self.submit(lambda: self.session.start_run(target), job=True)
+
+    def failure_lookup(self, scope: VoiceScope) -> Callable[[], str | None] | None:
+        target = self.job_target
+        request = self.session.voice_review
+        if (
+            target is None or request is None or self.voice_scope() != scope
+            or target.daemon_id != scope.daemon_id
+            or target.view.project_id != scope.project_id
+            or target.view.canonical_root != scope.directory
+        ):
+            return None
+        return lambda: spoken_test_failures(request, scope, target.view)
 
     def inspect_pytest(self) -> None:
         target = self.job_target
