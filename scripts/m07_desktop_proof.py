@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from jeff.interfaces.desktop.mac_audio import MicrophonePermission, diagnose_microphone
@@ -48,8 +49,10 @@ def main() -> int:
     app = QtWidgets.QApplication(["Jeff Desktop Proof"])
     if app.platformName() != "cocoa":
         return 1
+    args = sys.argv[1:]
+    speech_enabled = len(args) == 3 and args[-1] == "--local-speech"
     try:
-        data, runtime = _proof_paths(sys.argv[1:])
+        data, runtime = _proof_paths(args[:-1] if speech_enabled else args)
         gate = PermissionGate(_bundle_request())
     except (OSError, ValueError, RuntimeError, AttributeError):
         QtWidgets.QMessageBox.warning(
@@ -62,12 +65,31 @@ def main() -> int:
     os.environ["JEFF_DATA_DIR"], os.environ["JEFF_RUNTIME_DIR"] = str(data), str(runtime)
 
     from jeff.bootstrap.runtime import create_project_client, create_runtime_controller
+    from jeff.interfaces.desktop.mac_speech_playback import MacSpeechPlayback
+    from jeff.interfaces.desktop.ollama_speech import OllamaSpeech
     from jeff.interfaces.desktop.session import ConsoleSession
+    from jeff.interfaces.desktop.voice_pipeline import VoicePipeline, spoken_branch
     from jeff.interfaces.desktop.window import ConsoleWindow
 
     # Use the actual console and authenticated daemon observation. Do not provide Start or
     # an execution client: the already-running disposable daemon suffices for this proof.
-    console = ConsoleWindow(ConsoleSession(create_project_client, create_runtime_controller))
+    worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jeff-proof-speech")
+    ollama = OllamaSpeech()
+    pipeline = (
+        VoicePipeline(
+            worker,
+            ollama.transcribe,
+            lambda scope: spoken_branch(create_project_client(), scope),
+            synthesize=ollama.synthesize,
+            play=MacSpeechPlayback,
+            cancel_work=ollama.cancel,
+        )
+        if speech_enabled
+        else None
+    )
+    console = ConsoleWindow(
+        ConsoleSession(create_project_client, create_runtime_controller), voice_pipeline=pipeline
+    )
     console.window.setWindowTitle("Jeff Desktop Proof — isolated M07 check")
     status = QtWidgets.QLabel()
     request = QtWidgets.QPushButton("Request microphone access")
@@ -75,6 +97,10 @@ def main() -> int:
     row.addWidget(status, 1)
     row.addWidget(request)
     console.workspace.root.insertLayout(0, row)
+    if speech_enabled:
+        console.workspace.root.insertWidget(
+            1, QtWidgets.QLabel("Local speech proof: released audio goes to Ollama on this Mac.")
+        )
     timer = QtCore.QTimer(console.window)
     timer.setInterval(500)
 
@@ -101,3 +127,4 @@ def main() -> int:
         return int(app.exec())
     finally:
         console.dispose()
+        worker.shutdown(wait=False, cancel_futures=True)

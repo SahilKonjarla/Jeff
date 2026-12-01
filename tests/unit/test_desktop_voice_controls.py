@@ -1,12 +1,17 @@
 """Offscreen desktop voice wiring; all microphone and shortcut calls are fakes."""
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import Executor, Future
+from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 
 from jeff.interfaces.desktop.mac_hotkey import HotkeyUnavailable
 from jeff.interfaces.desktop.voice_capture import CaptureEvent
+from jeff.interfaces.desktop.voice_pipeline import VoicePipeline, VoiceScope
 from jeff.interfaces.desktop.voice_shortcut import DEFAULT_SHORTCUT, Shortcut
 
 if TYPE_CHECKING:
@@ -19,6 +24,7 @@ class FakeCapture:
     capture_may_be_open = False
     calls = 0
     fail_close = False
+    released_audio: tuple[int, bytes] | None = None
 
     def press(self) -> CaptureEvent:
         self.calls += 1
@@ -34,6 +40,10 @@ class FakeCapture:
     def poll(self) -> CaptureEvent | None:
         return None
 
+    def take_audio(self) -> tuple[int, bytes] | None:
+        audio, self.released_audio = self.released_audio, None
+        return audio
+
     def shutdown(self) -> CaptureEvent | None:
         if self.fail_close:
             return CaptureEvent.CLOSE_UNCONFIRMED
@@ -47,6 +57,10 @@ class Rig:
 
         self.app, self.window = app, window
         self.capture = FakeCapture()
+        self.scope = VoiceScope(Path("/fixture"), uuid4(), uuid4())
+        self.worker = Mock(spec=Executor)
+        self.worker.submit.return_value = Future[str]()
+        self.pipeline = VoicePipeline(self.worker, Mock(), Mock(), Mock())
         self.edge: Callable[[bool], None] = lambda _: None
         self.registered: list[Shortcut] = []
         self.closed = 0
@@ -61,6 +75,8 @@ class Rig:
             input_problem=lambda: self.problem,
             clock=lambda: self.now,
             wall=lambda: self.now,
+            pipeline=self.pipeline,
+            scope=lambda: self.scope,
         )
 
     def register(self, shortcut: Shortcut, edge: Callable[[bool], None]) -> "Rig":
@@ -135,6 +151,62 @@ def test_lifecycle_stops_capture_and_ignores_stale_edges(rig: Rig, cause: str) -
     assert not rig.capture.capture_may_be_open
     assert rig.closed == rig.capture.calls == len(rig.registered) == 1
     assert "Mic OFF" in rig.voice.status.text()
+
+
+@pytest.mark.parametrize("same_scope", [True, False])
+def test_speech_handoff_waits_for_release_and_matches_held_scope(rig: Rig, same_scope: bool) -> None:
+    rig.start()
+    rig.worker.submit.assert_not_called()
+    rig.capture.released_audio = (48_000, b"\x02\x00")
+    if not same_scope:
+        rig.scope = VoiceScope(rig.scope.directory, uuid4(), rig.scope.daemon_id)
+    rig.edge(False)
+    rig.app.processEvents()
+    assert not rig.capture.capture_may_be_open and rig.capture.released_audio is None
+    if same_scope:
+        rig.worker.submit.assert_called_once()
+        assert "Processing speech locally" in rig.voice.status.text()
+    else:
+        rig.worker.submit.assert_not_called()
+
+
+def test_no_playback_shows_scoped_answer_but_not_transcript(rig: Rig) -> None:
+    recognized: Future[str] = Future()
+    branch: Future[str] = Future()
+    rig.worker.submit.side_effect = [recognized, branch]
+    rig.voice.silent.setChecked(True)
+    rig.start()
+    rig.capture.released_audio = (48_000, b"\x01\x00")
+    rig.edge(False)
+    rig.app.processEvents()
+    recognized.set_result("What branch am I on?")
+    rig.voice.poll()
+    assert rig.voice.answer.text() == ""
+    branch.set_result("The current branch is main.")
+    rig.voice.poll()
+    assert rig.voice.answer.text() == "Jeff: The current branch is main."
+    assert "Mic OFF" in rig.voice.status.text()
+    assert rig.worker.submit.call_count == 2
+    rig.voice.set_ready(False)
+    assert rig.voice.answer.text() == ""
+
+
+def test_disarm_reports_cancellation_and_drops_late_reply(rig: Rig) -> None:
+    recognized: Future[str] = Future()
+    branch: Future[str] = Future()
+    rig.worker.submit.side_effect = [recognized, branch]
+    rig.start()
+    rig.capture.released_audio = (48_000, b"\x01\x00")
+    rig.edge(False)
+    rig.app.processEvents()
+    recognized.set_result("What branch am I on?")
+    rig.voice.poll()
+    assert branch.set_running_or_notify_cancel()
+    rig.voice.disarm_button.click()
+    branch.set_result("The current branch is main.")
+    rig.voice.poll()
+    assert "Speech request canceled" in rig.voice.status.text()
+    assert rig.voice.answer.text() == ""
 
 
 def test_unconfirmed_closure_is_not_off_and_blocks_rearm(rig: Rig) -> None:

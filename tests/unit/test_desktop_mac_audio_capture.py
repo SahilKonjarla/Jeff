@@ -112,6 +112,35 @@ def test_queue_creation_uses_selected_devices_nominal_rate(
         api.AudioQueueNewInput.assert_not_called()
 
 
+def test_native_callback_buffers_only_opted_in_pcm_and_ignores_stop_callbacks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(mac_audio_capture.sys, "platform", "darwin")
+    api = Mock()
+    api.AudioQueueEnqueueBuffer.return_value = 0
+    monkeypatch.setattr(mac_audio_capture, "_audio_toolbox", lambda: api)
+    queue = mac_audio_capture._AudioQueue(retain_audio=True)
+    queue._rate = 48_000
+    queue._queue = c.c_void_p(1)
+    queue._accepting = True
+    sample = c.create_string_buffer(b"\x03\x00")
+    packet = mac_audio_capture._Buffer(2, c.addressof(sample), 2)
+    queue._consume(0, 1, c.addressof(packet), 0, 0, 0)
+    assert queue.take_audio() is None
+
+    def callback_during_stop(*args: object) -> int:
+        queue._consume(0, 1, c.addressof(packet), 0, 0, 0)
+        return 0
+
+    api.AudioQueueStop.side_effect = callback_during_stop
+    api.AudioQueueDispose.return_value = 0
+    queue.close()
+    api.AudioQueueEnqueueBuffer.assert_called_once()
+    assert queue.take_audio() == (48_000, b"\x03\x00")
+    queue.discard_audio()
+    assert queue.take_audio() is None
+
+
 def test_permission_denial_never_allocates_queue() -> None:
     rig = Rig()
     rig.inspection.status = 2

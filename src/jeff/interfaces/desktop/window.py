@@ -13,6 +13,7 @@ from jeff.application.projects import Failure
 from jeff.application.runtime import ControlSuccess, RuntimeControl
 
 from .icons import jeff_icon
+from .mac_audio_capture import MicrophoneCapture
 from .inbox_window import build_inbox
 from .lifecycle import DesktopControls
 from .log_follow import LogFollow
@@ -29,6 +30,7 @@ from .session import (
     ProjectAnswer,
 )
 from .voice_controls import VoiceControls
+from .voice_pipeline import VoicePipeline, VoiceScope
 from .workspace import Workspace
 
 
@@ -39,6 +41,8 @@ class ConsoleWindow:
         self,
         session: ConsoleSession,
         start_runtime: Callable[[str], ControlSuccess | Failure] | None = None,
+        *,
+        voice_pipeline: VoicePipeline | None = None,
     ) -> None:
         self.session = session
         self.daemon_stopped = False
@@ -105,7 +109,13 @@ class ConsoleWindow:
             lambda: self.project if self.connected and self.project_id is not None else None,
         )
         layout.addWidget(self.notification_poll.quiet)
-        self.voice = VoiceControls(self.window, lambda: self.lifecycle.shortcut)
+        self.voice = VoiceControls(
+            self.window,
+            lambda: self.lifecycle.shortcut,
+            capture=lambda: MicrophoneCapture(retain_audio=voice_pipeline is not None),
+            pipeline=voice_pipeline,
+            scope=self.voice_scope,
+        )
         self.workspace.console.addWidget(self.voice)
         self.lifecycle = DesktopControls(
             self.window,
@@ -160,6 +170,11 @@ class ConsoleWindow:
         row.addWidget(label, 1)
         row.addWidget(button)
         return row
+
+    def voice_scope(self) -> VoiceScope | None:
+        if self.connected and self.project and self.project_id and self.daemon_id:
+            return VoiceScope(self.project, self.project_id, self.daemon_id)
+        return None
 
     def sync_buttons(self) -> None:
         idle = self.pending is None

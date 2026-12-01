@@ -59,6 +59,15 @@ is **Jeff Desktop Proof**; this grant is distinct from **Jeff M07 Mic Check**. C
 **Arm hold to talk** separately, then try a short hold/release and check that hiding and reopening the
 console leaves capture disarmed. The ordinary desktop still never requests permission.
 
+For the Phase 2 speech proof, rebuild this local bundle and append `--local-speech` after
+both path arguments. Have the exact `lfm3-audio:2b-mlx-bf16` model installed and Ollama
+running locally. Use a trusted local Ollama instance and disconnect off-host networking
+for the offline walkthrough. With the console armed, ask **“What branch am I on?”** and
+release. The proof sends only the released utterance to Ollama on loopback and speaks the
+verified branch reply from memory. **No playback** still shows Jeff’s answer in the
+console. It does not display the transcript. **Disarm** reports cancellation when it stops
+pending speech or playback; a fresh hold can interrupt playback. The app does not pull models or retry in the cloud.
+
 ## M04 pytest runner image
 
 `pytest_job_runner.py` is copied into the declared Linux image at

@@ -40,12 +40,11 @@ int main(int argc, char **argv) {
             fputs("Could not resolve Python launcher entry point.\n", stderr);
             return 1;
         }
-        char *args[] = {JEFF_PY_EXECUTABLE, "-I", "-B", "-c", JEFF_PY_ENTRY, NULL, NULL, NULL};
-        // The proof app accepts exactly two operator-provided installation paths.
-        if (argc == 3) {
-            args[5] = argv[1];
-            args[6] = argv[2];
-            return run(7, args);
+        char *args[] = {JEFF_PY_EXECUTABLE, "-I", "-B", "-c", JEFF_PY_ENTRY, NULL, NULL, NULL, NULL};
+        // The desktop proof accepts two installation paths and an optional speech flag.
+        if (argc == 3 || argc == 4) {
+            for (int i = 1; i < argc; i++) args[i + 4] = argv[i];
+            return run(argc + 4, args);
         }
         return run(5, args);
     }
