@@ -1,4 +1,8 @@
-"""Owned, capture-only macOS input. No UI, permission prompt, or retained audio."""
+"""Owned macOS input; never prompt for microphone permission.
+
+Capture-only callers discard PCM. The speech proof can take bounded in-memory
+PCM once, only after normal release and confirmed disposal of the owned queue.
+"""
 
 import ctypes as c
 import math
@@ -9,8 +13,14 @@ from threading import Lock
 from time import monotonic
 from typing import Protocol
 
-from .mac_audio import _MacAudioInspection, _framework
-from .voice_capture import MAX_HOLD_SECONDS, CaptureEvent, CaptureStartUnconfirmed, HoldToTalk
+from jeff.application.voice_capture import (
+    MAX_HOLD_SECONDS,
+    CaptureEvent,
+    CaptureStartUnconfirmed,
+    HoldToTalk,
+)
+
+from .mac_audio import _framework, _MacAudioInspection
 
 _AUTHORIZED = 3  # AVAuthorizationStatusAuthorized
 _ACTIVITY_DB = -40.0  # Provisional level gate, not a speech classifier.
@@ -245,17 +255,21 @@ class _OwnedInput:
 
 _Pointer = c.c_void_p
 _UInt = c.c_uint32
-_InputCallback = c.CFUNCTYPE(
-    None, _Pointer, _Pointer, _Pointer, _Pointer, _UInt, _Pointer
-)
+_InputCallback = c.CFUNCTYPE(None, _Pointer, _Pointer, _Pointer, _Pointer, _UInt, _Pointer)
 
 
 class _PCMFormat(c.Structure):
     _fields_ = [("rate", c.c_double)] + [
         (field, _UInt)
         for field in (
-            "format", "flags", "bytes_per_packet", "frames_per_packet", "bytes_per_frame",
-            "channels", "bits_per_channel", "reserved",
+            "format",
+            "flags",
+            "bytes_per_packet",
+            "frames_per_packet",
+            "bytes_per_frame",
+            "channels",
+            "bits_per_channel",
+            "reserved",
         )
     ]
 
@@ -277,8 +291,10 @@ def _audio_toolbox() -> c.CDLL:
     api = _framework("AudioToolbox")
     ptr, uint = _Pointer, _UInt
     signatures = (
-        (api.AudioQueueNewInput, [c.POINTER(_PCMFormat), _InputCallback, ptr, ptr, ptr, uint,
-                                  c.POINTER(ptr)]),
+        (
+            api.AudioQueueNewInput,
+            [c.POINTER(_PCMFormat), _InputCallback, ptr, ptr, ptr, uint, c.POINTER(ptr)],
+        ),
         (api.AudioQueueSetProperty, [ptr, uint, ptr, uint]),
         (api.AudioQueueGetProperty, [ptr, uint, ptr, c.POINTER(uint)]),
         (api.AudioQueueAllocateBuffer, [ptr, uint, c.POINTER(ptr)]),
@@ -322,9 +338,12 @@ class _AudioQueue:
             self._rate = int(rate)
         # Mono signed packed 16-bit PCM at the selected input's nominal rate.
         fmt = _PCMFormat(rate, int.from_bytes(b"lpcm"), 12, 2, 1, 2, 1, 16, 0)
-        _status(self._api.AudioQueueNewInput(
-            c.byref(fmt), self._callback, None, None, None, 0, c.byref(self._queue)
-        ), "Create input queue")
+        _status(
+            self._api.AudioQueueNewInput(
+                c.byref(fmt), self._callback, None, None, None, 0, c.byref(self._queue)
+            ),
+            "Create input queue",
+        )
         if not self._queue.value:
             raise CaptureUnavailable("Missing input queue")
         self._pin_device(device.uid)
@@ -332,14 +351,16 @@ class _AudioQueue:
         self._set_property(b"aqme", metering, "Enable input level metering")
         for _ in range(3):
             buffer = _Pointer()
-            _status(self._api.AudioQueueAllocateBuffer(
-                self._queue, 4096, c.byref(buffer)
-            ), "Allocate input buffer")
+            _status(
+                self._api.AudioQueueAllocateBuffer(self._queue, 4096, c.byref(buffer)),
+                "Allocate input buffer",
+            )
             if not buffer.value:
                 raise CaptureUnavailable("Missing input buffer")
-            _status(self._api.AudioQueueEnqueueBuffer(
-                self._queue, buffer, 0, None
-            ), "Enqueue input buffer")
+            _status(
+                self._api.AudioQueueEnqueueBuffer(self._queue, buffer, 0, None),
+                "Enqueue input buffer",
+            )
 
     def _pin_device(self, uid: str) -> None:
         cf = _framework("CoreFoundation")
@@ -356,9 +377,12 @@ class _AudioQueue:
             release(uid_ref)
 
     def _set_property(self, selector: bytes, value: _Pointer | _UInt, operation: str) -> None:
-        _status(self._api.AudioQueueSetProperty(
-            self._queue, int.from_bytes(selector), c.byref(value), c.sizeof(value)
-        ), operation)
+        _status(
+            self._api.AudioQueueSetProperty(
+                self._queue, int.from_bytes(selector), c.byref(value), c.sizeof(value)
+            ),
+            operation,
+        )
 
     def start(self) -> None:
         with self._lock:
@@ -366,8 +390,13 @@ class _AudioQueue:
         _status(self._api.AudioQueueStart(self._queue, None), "Start input queue")
 
     def _consume(
-        self, _context: int, queue: int, buffer: int, _timestamp: int,
-        _packet_count: int, _packets: int,
+        self,
+        _context: int,
+        queue: int,
+        buffer: int,
+        _timestamp: int,
+        _packet_count: int,
+        _packets: int,
     ) -> None:
         # No PCM leaves the OS-owned buffers. Stop first disables recycling, then
         # releases the lock before asking the OS to drain callback invocations.
@@ -377,7 +406,9 @@ class _AudioQueue:
             if self._pcm is not None and not self._pcm_invalid:
                 packet = c.cast(buffer, c.POINTER(_Buffer)).contents
                 if (
-                    not packet.data or packet.size > packet.capacity or packet.size % 2
+                    not packet.data
+                    or packet.size > packet.capacity
+                    or packet.size % 2
                     or len(self._pcm) + packet.size > int(2 * self._rate * MAX_HOLD_SECONDS)
                 ):
                     self._pcm.clear()
@@ -390,7 +421,11 @@ class _AudioQueue:
 
     def take_audio(self) -> tuple[int, bytes] | None:
         with self._lock:
-            if not self._queue.value and self._pcm and not (self._pcm_invalid or self._enqueue_failed):
+            if (
+                not self._queue.value
+                and self._pcm
+                and not (self._pcm_invalid or self._enqueue_failed)
+            ):
                 return self._rate, bytes(self._pcm)
             return None
 
@@ -412,9 +447,12 @@ class _AudioQueue:
 
     def _get_property(self, selector: bytes, output: _UInt | _Meter) -> None:
         size = _UInt(c.sizeof(output))
-        _status(self._api.AudioQueueGetProperty(
-            self._queue, int.from_bytes(selector), c.byref(output), c.byref(size)
-        ), "Read input queue property")
+        _status(
+            self._api.AudioQueueGetProperty(
+                self._queue, int.from_bytes(selector), c.byref(output), c.byref(size)
+            ),
+            "Read input queue property",
+        )
         if size.value != c.sizeof(output):
             raise CaptureUnavailable("Unexpected input queue property size")
 

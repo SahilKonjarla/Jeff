@@ -1,4 +1,8 @@
-"""Operator-only, capture-only Phase 1C probe. Run from the source root with -m."""
+"""Operator-only, capture-only Phase 1C probe. Run from the source root with -m.
+
+Queue readback describes the stream owned by Jeff, not the state of the system
+microphone for other applications. Permission and arming are separate actions.
+"""
 
 import ctypes as c
 import sys
@@ -6,16 +10,16 @@ from collections.abc import Callable
 from time import monotonic, time
 from typing import Protocol
 
-from jeff.interfaces.desktop.mac_audio import (
+from jeff.application.voice_capture import CaptureEvent
+from jeff.application.voice_shortcut import DEFAULT_SHORTCUT, HotkeyUnavailable
+from jeff.infrastructure.mac_audio import (
     DefaultInputStatus,
     MicrophonePermission,
     _MacAudioInspection,
     diagnose_microphone,
 )
-from jeff.interfaces.desktop.mac_audio_capture import MicrophoneCapture, _AudioQueue
-from jeff.interfaces.desktop.mac_hotkey import HotkeyUnavailable, MacHotkey
-from jeff.interfaces.desktop.voice_capture import CaptureEvent
-from jeff.interfaces.desktop.voice_shortcut import DEFAULT_SHORTCUT
+from jeff.infrastructure.mac_audio_capture import MicrophoneCapture, _AudioQueue
+from jeff.infrastructure.mac_hotkey import MacHotkey
 
 SESSION_SECONDS = 120.0
 MAX_POLL_GAP_SECONDS = 2.0
@@ -117,7 +121,12 @@ class MicCheck:
         before = self._capture.deadline
         self._observe(self._capture.poll())
         after = self._capture.deadline
-        if before is not None and after is not None and after > before and not self._activity_reported:
+        if (
+            before is not None
+            and after is not None
+            and after > before
+            and not self._activity_reported
+        ):
             self._activity_reported = True
             self._report("Activity gate triggered; this may be speech or background noise.")
 

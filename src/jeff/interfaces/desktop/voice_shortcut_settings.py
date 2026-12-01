@@ -1,27 +1,27 @@
-"""Session-local shortcut settings and a bounded no-audio Cocoa test."""
+"""Session-local shortcut settings and a bounded no-audio Cocoa test.
+
+This test temporarily owns a chord on its own; it never arms capture or opens
+an audio device. Leaving settings ends its registration.
+"""
 
 from collections.abc import Callable
 from time import monotonic, time
-from typing import Protocol
 
 from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ignore]
 
-from .mac_hotkey import HotkeyUnavailable, MacHotkey
-from .voice_shortcut import DEFAULT_SHORTCUT, Shortcut, parse_shortcut
+from jeff.application.voice_shortcut import (
+    DEFAULT_SHORTCUT,
+    HotkeyUnavailable,
+    RegisterShortcut,
+    Registration,
+    Shortcut,
+    parse_shortcut,
+    unavailable_shortcut,
+)
 
 _TEST_SECONDS = 30.0
 _RELEASE_SECONDS = 5.0
 _MAX_EVENT_GAP = 2.0
-
-
-class Registration(Protocol):
-    def close(self) -> None: ...
-
-
-def _register_on_cocoa(chord: Shortcut, edge: Callable[[bool], None]) -> Registration:
-    if QtWidgets.QApplication.platformName() != "cocoa":
-        raise HotkeyUnavailable("Shortcut testing needs a native macOS desktop session.")
-    return MacHotkey(chord, edge)
 
 
 class ShortcutSettings(QtWidgets.QGroupBox):  # type: ignore[misc,unused-ignore]
@@ -31,7 +31,7 @@ class ShortcutSettings(QtWidgets.QGroupBox):  # type: ignore[misc,unused-ignore]
         self,
         current: Shortcut,
         select: Callable[[Shortcut], None],
-        register: Callable[[Shortcut, Callable[[bool], None]], Registration] = _register_on_cocoa,
+        register: RegisterShortcut = unavailable_shortcut,
         clock: Callable[[], float] = monotonic,
         wall_clock: Callable[[], float] = time,
     ) -> None:
@@ -56,7 +56,8 @@ class ShortcutSettings(QtWidgets.QGroupBox):  # type: ignore[misc,unused-ignore]
         self.stop = QtWidgets.QPushButton("Stop test")
         self.stop.setEnabled(False)
         for label, handler in (
-            ("Apply shortcut", self.apply_shortcut), ("Reset to default", self.reset_shortcut)
+            ("Apply shortcut", self.apply_shortcut),
+            ("Reset to default", self.reset_shortcut),
         ):
             button = QtWidgets.QPushButton(label)
             button.clicked.connect(handler)

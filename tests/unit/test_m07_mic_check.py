@@ -1,13 +1,17 @@
-"""Exercise the operator check with fake input and registration, never Cocoa or audio."""
+"""Exercise the operator check with fake input and registration, never Cocoa or audio.
+
+The proof path, one-time permission gate, and independent arm action are
+checked without inspecting the real proof installation.
+"""
 
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from jeff.interfaces.desktop.mac_audio import MicrophonePermission
-from jeff.interfaces.desktop.mac_hotkey import HotkeyUnavailable
-from jeff.interfaces.desktop.voice_capture import CaptureEvent
+from jeff.application.voice_capture import CaptureEvent
+from jeff.application.voice_shortcut import HotkeyUnavailable
+from jeff.infrastructure.mac_audio import MicrophonePermission
 from scripts.m07_desktop_proof import _proof_paths
 from scripts.m07_mic_check import MicCheck, PermissionGate
 
@@ -101,7 +105,9 @@ class Rig:
         self.registered = self.closed = 0
         self.messages: list[str] = []
         self.capture = FakeCapture()
-        self.check = MicCheck(self.capture, self.messages.append, lambda: self.now, lambda: self.wall)
+        self.check = MicCheck(
+            self.capture, self.messages.append, lambda: self.now, lambda: self.wall
+        )
 
     def register(self) -> "Rig":
         self.registered += 1

@@ -1,4 +1,8 @@
-"""Play a bounded RIFF/WAV reply in memory using macOS AVAudioPlayer."""
+"""Play a bounded RIFF/WAV reply in memory using macOS AVAudioPlayer.
+
+The player owns output only. Its stop confirmation guards the handoff back to
+microphone capture when the operator interrupts speech.
+"""
 
 import ctypes as c
 import sys
@@ -28,7 +32,9 @@ class MacSpeechPlayback:
         make_data = c.CFUNCTYPE(pointer, pointer, pointer, pointer, c.c_ulong)(
             ("objc_msgSend", self._objc)
         )
-        init = c.CFUNCTYPE(pointer, pointer, pointer, pointer, pointer)(("objc_msgSend", self._objc))
+        init = c.CFUNCTYPE(pointer, pointer, pointer, pointer, pointer)(
+            ("objc_msgSend", self._objc)
+        )
         buffer = c.create_string_buffer(wav)
         data = make_data(data_type, self._selector(b"dataWithBytes:length:"), buffer, len(wav))
         if not data:

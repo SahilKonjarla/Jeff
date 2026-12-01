@@ -1,4 +1,8 @@
-"""Bounded read-only polling on the console's existing client worker."""
+"""Bounded read-only polling on the console's existing client worker.
+
+Native and spoken presentation share the same baseline. Muting or declining
+presentation never acknowledges a durable notification or queues a replay.
+"""
 
 from collections.abc import Callable
 from concurrent.futures import Executor, Future
@@ -29,6 +33,7 @@ class NotificationPoll:
     ) -> None:
         self.worker = worker
         if read is None and client is not None:
+
             def read_existing(path: Path) -> InboxResult:
                 return request_inbox(client, path, "watch.pending")
 

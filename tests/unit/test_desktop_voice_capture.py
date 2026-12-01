@@ -1,8 +1,12 @@
-"""Exercise capture ownership without native shortcuts or audio devices."""
+"""Exercise capture ownership without native shortcuts or audio devices.
+
+Use a fake clock and explicit key edges to test expiry, rearm, stale speech
+callbacks, and uncertainty without waiting on wall time.
+"""
 
 import pytest
 
-from jeff.interfaces.desktop.voice_capture import CaptureEvent, HoldToTalk
+from jeff.application.voice_capture import CaptureEvent, HoldToTalk
 
 
 class FakeMicrophone:

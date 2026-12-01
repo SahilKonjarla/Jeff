@@ -1,12 +1,20 @@
-"""Exercise shortcut selection and the test lifetime without registering a real chord."""
+"""Exercise shortcut selection and lifetime without registering a real chord.
+
+Synthetic edge delivery keeps native registration conflicts and cross-app
+behavior separate from the settings logic covered here.
+"""
 
 from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING
 
 import pytest
 
-from jeff.interfaces.desktop.mac_hotkey import HotkeyUnavailable
-from jeff.interfaces.desktop.voice_shortcut import DEFAULT_SHORTCUT, Shortcut, parse_shortcut
+from jeff.application.voice_shortcut import (
+    DEFAULT_SHORTCUT,
+    HotkeyUnavailable,
+    Shortcut,
+    parse_shortcut,
+)
 
 if TYPE_CHECKING:
     from jeff.interfaces.desktop.voice_shortcut_settings import ShortcutSettings
@@ -72,9 +80,7 @@ def harness(monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
 
     app = widgets.QApplication.instance() or widgets.QApplication([])
     h = Harness()
-    h.settings = ShortcutSettings(
-        h.selected, h.select, h.register, lambda: h.now, lambda: h.wall
-    )
+    h.settings = ShortcutSettings(h.selected, h.select, h.register, lambda: h.now, lambda: h.wall)
     # Keep the app alive for the lifetime of the widget in this generator fixture.
     try:
         yield h

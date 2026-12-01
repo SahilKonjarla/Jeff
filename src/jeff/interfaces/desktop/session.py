@@ -1,4 +1,8 @@
-"""Desktop requests using the same application contracts as the CLI."""
+"""Desktop requests using the same application contracts as the CLI.
+
+The proof can bind requests to its verified daemon without giving the voice
+pipeline an approval or Start client.
+"""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -128,7 +132,9 @@ class ConsoleSession:
             return Observation(False, "Could not refresh the selected project. Refresh again.")
         return Observation(True, message, can_propose, daemon, project_id)
 
-    def propose_pytest(self, directory: Path, *, voice_scope: VoiceScope | None = None) -> ProjectAnswer:
+    def propose_pytest(
+        self, directory: Path, *, voice_scope: VoiceScope | None = None
+    ) -> ProjectAnswer:
         """Request review of the fixed fixture inputs; never approve or launch."""
         if voice_scope is not None:
             if self.voice_proposal is None or directory != voice_scope.directory:
@@ -216,9 +222,8 @@ class ConsoleSession:
         """Submit the immutable displayed review once through the daemon's decision gate."""
         view = review.view
         if (
-            (self.execution is None and self.voice_review is None)
-            or view.state != AuthorityState.PENDING
-        ):
+            self.execution is None and self.voice_review is None
+        ) or view.state != AuthorityState.PENDING:
             return ProjectAnswer("There is no pending review to decide.")
         call = FreshExecutionCall(
             operation=decision,
@@ -273,9 +278,8 @@ class ConsoleSession:
         """Submit Start once; a claim is not evidence of a running container."""
         view = target.view
         if (
-            (self.execution is None and self.voice_review is None)
-            or view.state != AuthorityState.APPROVED
-        ):
+            self.execution is None and self.voice_review is None
+        ) or view.state != AuthorityState.APPROVED:
             return ProjectAnswer("There is no confirmed approval to start.")
         call = FreshExecutionCall(
             operation="start",

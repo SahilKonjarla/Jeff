@@ -1,4 +1,8 @@
-"""Use disposable files only; never inspect the checkout's real credentials."""
+"""Use disposable files only; never inspect the checkout's real credentials.
+
+Synthetic owner-only files exercise precedence and fail-closed parsing. An
+unsafe production file acts as a tripwire against accidental access.
+"""
 
 from pathlib import Path
 
@@ -33,12 +37,15 @@ def test_no_key_or_production_access(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert production.exists() and read_openai_key(tmp_path) is None
 
 
-@pytest.mark.parametrize("assignment", [
-    "OPENAI_API_KEY=",
-    "OPENAI_API_KEY=$(echo synthetic)",
-    "OPENAI_API_KEY=synthetic-one\nOPENAI_API_KEY=synthetic-two",
-    "OPENAI_API_KEY='unterminated",
-])
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "OPENAI_API_KEY=",
+        "OPENAI_API_KEY=$(echo synthetic)",
+        "OPENAI_API_KEY=synthetic-one\nOPENAI_API_KEY=synthetic-two",
+        "OPENAI_API_KEY='unterminated",
+    ],
+)
 def test_invalid_local_assignment_blocks_fallback(tmp_path: Path, assignment: str) -> None:
     write_private(tmp_path, ".env.local", assignment)
     write_private(tmp_path, ".env", "OPENAI_API_KEY=synthetic-fallback")

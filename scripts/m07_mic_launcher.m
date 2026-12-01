@@ -1,4 +1,6 @@
 // Local probe launcher: start Python in this process, not via a shell or exec.
+// Keep the app bundle as the requesting process so the operator can verify
+// microphone permission attribution before granting access.
 #import <AVFoundation/AVFoundation.h>
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>

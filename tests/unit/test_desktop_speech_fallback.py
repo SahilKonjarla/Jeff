@@ -1,10 +1,14 @@
-"""Only explicitly eligible local failures may reach a separately enabled route."""
+"""Only explicitly eligible local failures may reach a separately enabled route.
+
+Record fake calls so disabled routes, policy changes, and cancellation can
+assert that no cloud function was invoked rather than only checking its result.
+"""
 
 from unittest.mock import Mock
 
 import pytest
 
-from jeff.interfaces.desktop.speech_fallback import (
+from jeff.application.speech_fallback import (
     LocalEngineFailure,
     SpeechFallback,
     SpeechFallbackPolicy,
@@ -13,9 +17,11 @@ from jeff.interfaces.desktop.speech_fallback import (
     SpeechRoute,
 )
 
+_DEFAULT_POLICY = SpeechFallbackPolicy()
+
 
 class Rig:
-    def __init__(self, policy: SpeechFallbackPolicy = SpeechFallbackPolicy()) -> None:
+    def __init__(self, policy: SpeechFallbackPolicy = _DEFAULT_POLICY) -> None:
         self.policy = policy
         self.cancelled = False
         self.local_stt = Mock(side_effect=LocalEngineFailure("local STT unavailable"))
@@ -44,11 +50,14 @@ class Rig:
         self.indicate.assert_not_called()
 
 
-@pytest.mark.parametrize("policy", [
-    SpeechFallbackPolicy(),
-    SpeechFallbackPolicy(SpeechMode.LOCAL_ONLY, cloud_stt=True, cloud_tts=True),
-    SpeechFallbackPolicy(SpeechMode.OFFLINE, cloud_stt=True, cloud_tts=True),
-])
+@pytest.mark.parametrize(
+    "policy",
+    [
+        SpeechFallbackPolicy(),
+        SpeechFallbackPolicy(SpeechMode.LOCAL_ONLY, cloud_stt=True, cloud_tts=True),
+        SpeechFallbackPolicy(SpeechMode.OFFLINE, cloud_stt=True, cloud_tts=True),
+    ],
+)
 def test_default_local_only_and_offline_never_call_cloud(policy: SpeechFallbackPolicy) -> None:
     rig = Rig(policy)
     with pytest.raises(LocalEngineFailure, match="local STT"):
@@ -98,7 +107,9 @@ def test_other_errors_never_trigger_fallback(failure: type[Exception]) -> None:
 
 def test_revoking_policy_during_route_notice_prevents_cloud_call() -> None:
     rig = Rig(SpeechFallbackPolicy(cloud_stt=True))
-    rig.indicate.side_effect = lambda _: setattr(rig, "policy", SpeechFallbackPolicy(SpeechMode.OFFLINE))
+    rig.indicate.side_effect = lambda _: setattr(
+        rig, "policy", SpeechFallbackPolicy(SpeechMode.OFFLINE)
+    )
     with pytest.raises(LocalEngineFailure):
         rig.stt()
     rig.indicate.assert_called_once_with(SpeechRoute.TRANSCRIPTION)

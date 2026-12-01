@@ -1,4 +1,8 @@
-"""Run the real desktop in the local M07 proof bundle, against explicit proof paths."""
+"""Run the real desktop in a local bundle against explicit M06 proof paths.
+
+The bundle owns permission UI. The fixture-scoped clients, speech worker, and
+lazy key lookup are proof composition, not ordinary desktop startup behavior.
+"""
 
 import json
 import os
@@ -13,10 +17,10 @@ from jeff.application.execution import (
     FreshExecutionReply,
     fresh_execution_failure,
 )
-from jeff.interfaces.desktop.mac_audio import MicrophonePermission, diagnose_microphone
-from jeff.interfaces.desktop.openai_transcription import TranscriptionTransport
-from jeff.interfaces.desktop.openai_transcription_https import OpenAITranscriptionHTTPS
-from jeff.interfaces.desktop.speech_fallback import SpeechMode
+from jeff.application.speech_fallback import SpeechMode
+from jeff.infrastructure.mac_audio import MicrophonePermission, diagnose_microphone
+from jeff.infrastructure.openai_transcription import TranscriptionTransport
+from jeff.infrastructure.openai_transcription_https import OpenAITranscriptionHTTPS
 from scripts.m07_cloud_stt import ProofCloudSTT
 from scripts.m07_mic_check import PermissionGate, _bundle_request
 from scripts.m07_openai_credential import read_openai_key
@@ -75,15 +79,16 @@ def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
         return 1
     os.environ["JEFF_DATA_DIR"], os.environ["JEFF_RUNTIME_DIR"] = str(data), str(runtime)
 
+    from jeff.bootstrap.desktop_voice import desktop_voice_devices
     from jeff.bootstrap.runtime import (
         create_fresh_execution_client,
         create_project_client,
         create_runtime_controller,
     )
     from jeff.bootstrap.runtime.clients import fresh_for_instance
+    from jeff.infrastructure.mac_speech_playback import MacSpeechPlayback
+    from jeff.infrastructure.ollama_speech import OllamaSpeech
     from jeff.interfaces.desktop.inbox import InboxResult, request_inbox
-    from jeff.interfaces.desktop.mac_speech_playback import MacSpeechPlayback
-    from jeff.interfaces.desktop.ollama_speech import OllamaSpeech
     from jeff.interfaces.desktop.session import ConsoleSession
     from jeff.interfaces.desktop.voice_pipeline import VoicePipeline, spoken_branch
     from jeff.interfaces.desktop.window import ConsoleWindow
@@ -118,7 +123,12 @@ def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
 
     def request_fixture_action(call: FreshExecutionCall, instance: UUID) -> FreshExecutionReply:
         if call.directory != fixture or call.operation not in {
-            "propose", "approve", "deny", "start", "show", "tests.results",
+            "propose",
+            "approve",
+            "deny",
+            "start",
+            "show",
+            "tests.results",
         }:
             return FreshExecutionReply(
                 ok=False,
@@ -207,6 +217,7 @@ def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
         voice_pipeline=pipeline,
         notification_read=read_fixture_notifications if speech_enabled else None,
         voice_settings=add_proof_voice_settings,
+        voice_devices=desktop_voice_devices(retain_audio=speech_enabled),
     )
     console.window.setWindowTitle("Jeff Desktop Proof — isolated M07 check")
     console.window.show()

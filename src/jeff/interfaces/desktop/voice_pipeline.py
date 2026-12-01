@@ -1,4 +1,8 @@
-"""Bounded local speech round trip for one deterministic, read-only question."""
+"""Orchestrate one released utterance and its ephemeral, scoped response.
+
+Questions dispatch known read-only operations. A test utterance produces only a
+preview; the desktop review controls separately own any submission or decision.
+"""
 
 import re
 from collections.abc import Callable
@@ -14,8 +18,7 @@ from uuid import UUID, uuid4
 from jeff.application.dispatch import ProjectCall, ProjectClient
 from jeff.application.execution import FreshExecutionCall, FreshExecutionReply, FreshExecutionView
 from jeff.application.questions import BranchAnswer, QuestionSuccess
-
-from .voice_capture import MAX_HOLD_SECONDS
+from jeff.application.voice_capture import MAX_HOLD_SECONDS
 
 _MAX_TRANSCRIPT = 256
 _MAX_BRANCH = 256
@@ -78,7 +81,10 @@ def spoken_test_failures(
     if (scope.directory, scope.project_id) != (view.canonical_root, view.project_id):
         return None
     call = FreshExecutionCall(
-        operation="tests.results", directory=view.canonical_root, job_id=view.job_id, request_id=uuid4()
+        operation="tests.results",
+        directory=view.canonical_root,
+        job_id=view.job_id,
+        request_id=uuid4(),
     )
     reply = request(call, scope.daemon_id)
     found = reply.view
@@ -187,12 +193,12 @@ class VoicePipeline:
 
     @property
     def can_start(self) -> bool:
-        return (
-            self.state in (
-                VoiceState.OFF, VoiceState.FAILED, VoiceState.UNSUPPORTED, VoiceState.TEST_INTENT
-            )
-            and (self._future is None or self._future.done())
-        )
+        return self.state in (
+            VoiceState.OFF,
+            VoiceState.FAILED,
+            VoiceState.UNSUPPORTED,
+            VoiceState.TEST_INTENT,
+        ) and (self._future is None or self._future.done())
 
     def answer_for(self, scope: VoiceScope | None) -> str | None:
         answer = self._answer
@@ -230,8 +236,10 @@ class VoicePipeline:
     def notify(self, scope: VoiceScope, message: str) -> bool:
         """Schedule only playback; no capture, intent routing, or command dispatch."""
         synthesize = self._synthesize
-        if self.state not in (VoiceState.OFF, VoiceState.FAILED) or not self.can_start or (
-            synthesize is None
+        if (
+            self.state not in (VoiceState.OFF, VoiceState.FAILED)
+            or not self.can_start
+            or (synthesize is None)
         ):
             return False
         self._future = None
@@ -281,7 +289,9 @@ class VoicePipeline:
             if self._scoped_recognize is not None and self._scope is not None:
                 request = RecognitionRequest(self._scope)
                 self._recognition_request = request
-                self._submit(VoiceState.RECOGNIZING, self._scoped_recognize, request, audio, self._rate)
+                self._submit(
+                    VoiceState.RECOGNIZING, self._scoped_recognize, request, audio, self._rate
+                )
             else:
                 self._submit(VoiceState.RECOGNIZING, self._recognize, audio, self._rate)
 
@@ -327,7 +337,10 @@ class VoicePipeline:
             scope = self._scope
             if scope is not None and isinstance(result, str) and result.strip():
                 request = self._recognition_request
-                self._transcribed = (scope, request is not None and request.cloud_completed.is_set())
+                self._transcribed = (
+                    scope,
+                    request is not None and request.cloud_completed.is_set(),
+                )
             if scope is not None and isinstance(result, str) and _is_branch_question(result):
                 self._submit(VoiceState.ASKING, self._ask, scope)
             elif (

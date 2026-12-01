@@ -1,4 +1,8 @@
-"""Local speech orchestration with fake engines and a typed dispatcher reply."""
+"""Voice orchestration with fake engines and typed dispatcher replies.
+
+Advance queued work by hand to test scope changes between stages and forbid
+late output or mutation after cancellation.
+"""
 
 from collections.abc import Callable
 from concurrent.futures import Executor, Future
@@ -130,9 +134,7 @@ def test_failure_followup_uses_the_selected_job_reader_without_proposal() -> Non
     worker.submit.side_effect = rig.submit
     lookup = Mock(return_value="1 failed and 1 passed.")
     select = Mock(return_value=lookup)
-    rig.pipeline = VoicePipeline(
-        worker, rig.recognize, rig.ask, rig.speak, select_failures=select
-    )
+    rig.pipeline = VoicePipeline(worker, rig.recognize, rig.ask, rig.speak, select_failures=select)
     rig.release_audio()
     rig.run_next()
     rig.pipeline.poll(rig.scope)
@@ -165,7 +167,9 @@ def test_proof_timings_distinguish_stage_latency_and_clear_on_cancel() -> None:
         rig.pipeline.poll(rig.scope)
     timings = rig.pipeline.timings_for(rig.scope)
     assert [state for state, _ in timings] == [
-        VoiceState.RECOGNIZING, VoiceState.ASKING, VoiceState.SYNTHESIZING,
+        VoiceState.RECOGNIZING,
+        VoiceState.ASKING,
+        VoiceState.SYNTHESIZING,
     ]
     assert [seconds for _, seconds in timings] == pytest.approx([0.8, 0.125, 2.5])
     assert rig.pipeline.timings_for(None) == ()

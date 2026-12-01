@@ -1,22 +1,29 @@
-"""Desktop wiring for opt-in, capture-only hold-to-talk; no permission requests."""
+"""Desktop voice controls; the shared widget never requests permission.
+
+Ordinary desktop discards captured audio. Desktop Proof injects speech and can
+present a completion alert while disarmed, without owning the microphone.
+"""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from time import monotonic, time
 from typing import Protocol
 
 from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ignore]
 
 from jeff.application.execution.watch import JobNotification
+from jeff.application.voice_capture import CaptureEvent
+from jeff.application.voice_shortcut import (
+    HotkeyUnavailable,
+    RegisterShortcut,
+    Registration,
+    Shortcut,
+    unavailable_shortcut,
+)
 
 from .inbox import InboxResult
-from .mac_audio import DefaultInputStatus, MicrophonePermission, diagnose_microphone
-from .mac_audio_capture import MicrophoneCapture
-from .mac_hotkey import HotkeyUnavailable
 from .session import PYTEST_INPUTS, PYTEST_PROFILE
-from .voice_capture import CaptureEvent
 from .voice_pipeline import VoicePipeline, VoiceScope, VoiceState, VoiceTestIntent
-from .voice_shortcut import Shortcut
-from .voice_shortcut_settings import Registration, _register_on_cocoa
 
 _EVENT_GAP_SECONDS = 2.0
 
@@ -36,13 +43,22 @@ class Capture(Protocol):
     def take_audio(self) -> tuple[int, bytes] | None: ...
 
 
-def _input_problem() -> str | None:
-    result = diagnose_microphone()
-    if result.permission is not MicrophonePermission.AUTHORIZED:
-        return f"Microphone permission: {result.permission.value} for this desktop process."
-    if result.input_status is not DefaultInputStatus.AVAILABLE:
-        return f"System Default microphone: {result.input_status.value}."
-    return None
+def unavailable_input() -> str:
+    return "Native microphone capture is unavailable."
+
+
+def unavailable_capture() -> Capture:
+    raise RuntimeError(unavailable_input())
+
+
+@dataclass(frozen=True)
+class VoiceDevices:
+    register: RegisterShortcut = unavailable_shortcut
+    capture: Callable[[], Capture] = unavailable_capture
+    input_problem: Callable[[], str | None] = unavailable_input
+
+
+UNAVAILABLE_VOICE_DEVICES = VoiceDevices()
 
 
 class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
@@ -53,9 +69,9 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         window: QtWidgets.QWidget,
         shortcut: Callable[[], Shortcut],
         *,
-        register: Callable[[Shortcut, Callable[[bool], None]], Registration] = _register_on_cocoa,
-        capture: Callable[[], Capture] = MicrophoneCapture,
-        input_problem: Callable[[], str | None] = _input_problem,
+        register: RegisterShortcut = unavailable_shortcut,
+        capture: Callable[[], Capture] = unavailable_capture,
+        input_problem: Callable[[], str | None] = unavailable_input,
         clock: Callable[[], float] = monotonic,
         wall: Callable[[], float] = time,
         pipeline: VoicePipeline | None = None,
@@ -145,9 +161,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
             return
         options = QtWidgets.QGroupBox("Voice output and notifications")
         rows = QtWidgets.QVBoxLayout(options)
-        for selection, available in (
-            (self.silent, True), (self.spoken, self._spoken_available)
-        ):
+        for selection, available in ((self.silent, True), (self.spoken, self._spoken_available)):
             if available:
                 toggle = QtWidgets.QCheckBox(selection.text())
                 toggle.setChecked(selection.isChecked())
@@ -251,8 +265,11 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         if pipeline is None:
             return
         audio = capture.take_audio()
-        if audio is not None and held is not None and held == self._scope() and pipeline.begin(
-            held, audio[0]
+        if (
+            audio is not None
+            and held is not None
+            and held == self._scope()
+            and pipeline.begin(held, audio[0])
         ):
             pipeline.append(audio[1])
             pipeline.release(lambda: not capture.capture_may_be_open)
@@ -273,9 +290,14 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
 
     def _may_speak_notification(self) -> bool:
         return (
-            self.spoken.isChecked() and not self.silent.isChecked() and not self._quiet()
-            and self._registration is None and self._ready and not (self._blocked or self._disposed)
-            and self._window.isVisible() and QtWidgets.QApplication.activeModalWidget() is None
+            self.spoken.isChecked()
+            and not self.silent.isChecked()
+            and not self._quiet()
+            and self._registration is None
+            and self._ready
+            and not (self._blocked or self._disposed)
+            and self._window.isVisible()
+            and QtWidgets.QApplication.activeModalWidget() is None
         )
 
     def mute_notification_if_needed(self) -> None:
@@ -321,8 +343,11 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         pipeline = self._pipeline
         intent = pipeline.test_intent_for(self._scope()) if pipeline is not None else None
         if (
-            intent is None or pipeline is None or self._propose is None
-            or not self.proposal_button.isEnabled() or not self._proposal_available
+            intent is None
+            or pipeline is None
+            or self._propose is None
+            or not self.proposal_button.isEnabled()
+            or not self._proposal_available
         ):
             return
         pipeline.clear_answer()
@@ -416,8 +441,12 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
                 CaptureEvent.RELEASED: "Released. Ready for a fresh press.",
                 CaptureEvent.NO_SPEECH: "No activity. Release before pressing again.",
                 CaptureEvent.HOLD_LIMIT: "Hold limit reached. Release before pressing again.",
-                CaptureEvent.OWNERSHIP_LOST: "Input or permission changed. Release before retrying.",
-                CaptureEvent.OPEN_FAILED: "Could not open System Default input. Release before retrying.",
+                CaptureEvent.OWNERSHIP_LOST: (
+                    "Input or permission changed. Release before retrying."
+                ),
+                CaptureEvent.OPEN_FAILED: (
+                    "Could not open System Default input. Release before retrying."
+                ),
             }
             self.status.setText(f"Mic OFF · {messages.get(event, 'Capture stopped.')}")
         elif checking_running and self._awaiting_running:

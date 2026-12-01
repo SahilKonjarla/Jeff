@@ -7,9 +7,14 @@ from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ig
 
 from jeff.application.projects import Failure
 from jeff.application.runtime import ControlFault, ControlSuccess, RuntimeControl, control_failure
+from jeff.application.voice_shortcut import (
+    DEFAULT_SHORTCUT,
+    RegisterShortcut,
+    Shortcut,
+    unavailable_shortcut,
+)
 
 from .session import ProjectAnswer
-from .voice_shortcut import DEFAULT_SHORTCUT, Shortcut
 from .voice_shortcut_settings import ShortcutSettings
 
 
@@ -45,12 +50,14 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
         choose_project: Callable[[], None],
         before_settings: Callable[[], None] = lambda: None,
         voice_settings: Callable[[QtWidgets.QVBoxLayout], None] = lambda _: None,
+        register_shortcut: RegisterShortcut = unavailable_shortcut,
     ) -> None:
         super().__init__(window)
         self.window, self.tray, self.quiet = window, tray, quiet
         self.start_runtime, self.control, self.submit = start_runtime, control, submit
         self.before_settings = before_settings
         self.voice_settings = voice_settings
+        self.register_shortcut = register_shortcut
         self.allow_start = False
         self.allow_stop = False
         self.quitting = False
@@ -154,6 +161,7 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
             self.submit(lambda: lifecycle_result("stop", lambda: self.control().stop()))
 
     def settings(self) -> None:
+        """Disarm first so the settings shortcut test owns the only registration."""
         if self._modal_open():
             return
         self.before_settings()
@@ -180,7 +188,7 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
         general_help.setWordWrap(True)
         general_layout.addWidget(general_help)
         general_layout.addStretch()
-        voice = ShortcutSettings(self.shortcut, self._select_shortcut)
+        voice = ShortcutSettings(self.shortcut, self._select_shortcut, self.register_shortcut)
         voice_layout.addWidget(voice)
         self.voice_settings(voice_layout)
         voice_layout.addStretch()

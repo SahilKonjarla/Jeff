@@ -1,17 +1,18 @@
-"""Fake-injectable cloud transcription composition for Desktop Proof."""
+"""Compose local-first STT for Desktop Proof; tests inject the cloud transport.
+
+Policy snapshots cross the UI/worker boundary. Any policy change invalidates
+fallback for the original request, even if the operator immediately re-enables it.
+"""
 
 from collections.abc import Callable
 from threading import Lock
 
-from jeff.interfaces.desktop.openai_transcription import (
-    OpenAITranscription,
-    TranscriptionTransport,
-)
-from jeff.interfaces.desktop.speech_fallback import (
+from jeff.application.speech_fallback import (
     SpeechFallback,
     SpeechFallbackPolicy,
     SpeechMode,
 )
+from jeff.infrastructure.openai_transcription import OpenAITranscription, TranscriptionTransport
 from jeff.interfaces.desktop.voice_pipeline import RecognitionRequest, VoiceScope
 
 
@@ -52,7 +53,9 @@ class ProofCloudSTT:
 
         def request_policy() -> SpeechFallbackPolicy:
             current = self.policy()
-            return current if current is started_with else SpeechFallbackPolicy(SpeechMode.LOCAL_ONLY)
+            return (
+                current if current is started_with else SpeechFallbackPolicy(SpeechMode.LOCAL_ONLY)
+            )
 
         def cloud(audio: bytes, sample_rate: int) -> str:
             # The request token is invalidated when the owner cancels or leaves its scope.

@@ -1,4 +1,8 @@
-"""Capture ownership and activity tests with no macOS audio calls."""
+"""Capture ownership and activity tests with no macOS audio calls.
+
+Fake queue callbacks exercise the stop boundary without claiming physical
+capture closure or guaranteeing native callback timing.
+"""
 
 import ctypes as c
 from collections.abc import Callable
@@ -6,14 +10,14 @@ from unittest.mock import Mock
 
 import pytest
 
-from jeff.interfaces.desktop import mac_audio, mac_audio_capture
-from jeff.interfaces.desktop.mac_audio_capture import (
+from jeff.application.voice_capture import CaptureEvent
+from jeff.infrastructure import mac_audio, mac_audio_capture
+from jeff.infrastructure.mac_audio_capture import (
     CaptureUnavailable,
     InputDevice,
     MicrophoneCapture,
     _status,
 )
-from jeff.interfaces.desktop.voice_capture import CaptureEvent
 
 
 class FakeInspection:

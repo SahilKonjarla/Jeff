@@ -1,6 +1,12 @@
-"""A single configurable Mac shortcut, independent of Qt and Carbon."""
+"""A single configurable Mac shortcut, independent of Qt and Carbon.
 
+Use physical ANSI positions and a non-Shift modifier so the shortcut does not
+reserve an ordinary unmodified typing key.
+"""
+
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol
 
 # Carbon virtual key codes name physical ANSI positions, not layout-dependent characters.
 KEYS = dict(
@@ -40,6 +46,21 @@ class Shortcut:
     label: str
     key_code: int
     modifiers: int
+
+
+class HotkeyUnavailable(Exception):
+    """The selected shortcut cannot be safely registered or removed."""
+
+
+class Registration(Protocol):
+    def close(self) -> None: ...
+
+
+RegisterShortcut = Callable[[Shortcut, Callable[[bool], None]], Registration]
+
+
+def unavailable_shortcut(_chord: Shortcut, _edge: Callable[[bool], None]) -> Registration:
+    raise HotkeyUnavailable("Shortcut testing needs a native macOS desktop session.")
 
 
 def parse_shortcut(text: str) -> Shortcut:

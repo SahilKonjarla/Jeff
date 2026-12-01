@@ -1,4 +1,8 @@
-"""Single-request HTTPS transport for OpenAI transcription, with no ambient credentials."""
+"""Single-request HTTPS transport for OpenAI transcription, with no ambient credentials.
+
+The runtime rechecks authorization after TLS and before the POST; it cannot
+recall bytes the provider has already accepted.
+"""
 
 import http.client
 from collections.abc import Callable
@@ -35,7 +39,9 @@ class OpenAITranscriptionHTTPS:
         try:
             key = self._credential()
         except (OSError, ValueError):
-            raise CloudTranscriptionUnavailable("Cloud transcription credential unavailable") from None
+            raise CloudTranscriptionUnavailable(
+                "Cloud transcription credential unavailable"
+            ) from None
         if not key or len(key) > 4096 or any(not 33 <= ord(char) <= 126 for char in key):
             raise CloudTranscriptionUnavailable("Cloud transcription credential unavailable")
         deadline = monotonic() + request.timeout_seconds
@@ -45,7 +51,9 @@ class OpenAITranscriptionHTTPS:
             try:
                 connection.connect()
             except (OSError, http.client.HTTPException):
-                raise CloudTranscriptionUnavailable("Cloud transcription connection failed") from None
+                raise CloudTranscriptionUnavailable(
+                    "Cloud transcription connection failed"
+                ) from None
             authorize_send()
             try:
                 self._set_timeout(connection, deadline)
@@ -72,7 +80,9 @@ class OpenAITranscriptionHTTPS:
                         if not chunk:
                             return TranscriptionResponse(response.status, bytes(body))
                         body.extend(chunk)
-                    raise CloudTranscriptionUnavailable("Cloud transcription response exceeded its limit")
+                    raise CloudTranscriptionUnavailable(
+                        "Cloud transcription response exceeded its limit"
+                    )
             except CloudTranscriptionUnavailable:
                 raise
             except (OSError, http.client.HTTPException):

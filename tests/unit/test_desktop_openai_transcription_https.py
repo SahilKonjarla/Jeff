@@ -1,18 +1,22 @@
-"""Exercise the fixed HTTPS wire contract without TLS, credentials, or network."""
+"""Exercise the fixed HTTPS wire contract without TLS, credentials, or network.
+
+The fake connection distinguishes TLS setup from the POST, so a revoked route
+can be proven to withhold both audio and the authorization header.
+"""
 
 from collections.abc import Iterator
 from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from jeff.interfaces.desktop import openai_transcription_https
-from jeff.interfaces.desktop.openai_transcription import (
+from jeff.application.speech_fallback import SpeechRequestCancelled
+from jeff.infrastructure import openai_transcription_https
+from jeff.infrastructure.openai_transcription import (
     CloudTranscriptionUnavailable,
     TranscriptionRequest,
     TranscriptionResponse,
 )
-from jeff.interfaces.desktop.openai_transcription_https import OpenAITranscriptionHTTPS
-from jeff.interfaces.desktop.speech_fallback import SpeechRequestCancelled
+from jeff.infrastructure.openai_transcription_https import OpenAITranscriptionHTTPS
 
 
 class Rig:

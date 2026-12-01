@@ -1,4 +1,8 @@
-"""OpenAI transcription request/response adapter. No real transport is composed here."""
+"""Build and validate bounded OpenAI transcription requests over an injected transport.
+
+The request contains released audio and a model ID, not project context. Only
+Desktop Proof composes a real fallback route.
+"""
 
 import json
 from collections.abc import Callable
@@ -6,8 +10,13 @@ from dataclasses import dataclass, field
 from typing import Protocol
 from uuid import uuid4
 
+from jeff.application.speech_fallback import (
+    SpeechFallbackPolicy,
+    SpeechRequestCancelled,
+    SpeechRoute,
+)
+
 from .ollama_speech import pcm_wav
-from .speech_fallback import SpeechFallbackPolicy, SpeechRequestCancelled, SpeechRoute
 
 _ENDPOINT = "https://api.openai.com/v1/audio/transcriptions"
 _MODEL = "gpt-transcribe"

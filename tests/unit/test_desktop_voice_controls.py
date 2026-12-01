@@ -1,4 +1,8 @@
-"""Offscreen desktop voice wiring; all microphone and shortcut calls are fakes."""
+"""Offscreen desktop voice wiring; all microphone and shortcut calls are fakes.
+
+Explicitly advancing fake futures separates capture, transcription, playback,
+and late results from Qt rendering without a live provider or audio device.
+"""
 
 from collections.abc import Callable, Iterator
 from concurrent.futures import Executor, Future
@@ -10,16 +14,13 @@ from uuid import uuid4
 import pytest
 
 from jeff.application.execution.watch import JobNotification, WatchInbox, notification_id_for
+from jeff.application.voice_capture import CaptureEvent
+from jeff.application.voice_shortcut import DEFAULT_SHORTCUT, HotkeyUnavailable, Shortcut
 from jeff.interfaces.desktop.inbox import InboxResult
-from jeff.interfaces.desktop.mac_hotkey import HotkeyUnavailable
-from jeff.interfaces.desktop.voice_capture import CaptureEvent
 from jeff.interfaces.desktop.voice_pipeline import VoicePipeline, VoiceScope
-from jeff.interfaces.desktop.voice_shortcut import DEFAULT_SHORTCUT, Shortcut
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication, QWidget  # type: ignore[import-not-found,unused-ignore]
-
-    from jeff.interfaces.desktop.voice_controls import VoiceControls
 
 
 class FakeCapture:
@@ -172,7 +173,9 @@ def test_lifecycle_stops_capture_and_ignores_stale_edges(rig: Rig, cause: str) -
 
 
 @pytest.mark.parametrize("same_scope", [True, False])
-def test_speech_handoff_waits_for_release_and_matches_held_scope(rig: Rig, same_scope: bool) -> None:
+def test_speech_handoff_waits_for_release_and_matches_held_scope(
+    rig: Rig, same_scope: bool
+) -> None:
     rig.start()
     rig.worker.submit.assert_not_called()
     rig.capture.released_audio = (48_000, b"\x02\x00")

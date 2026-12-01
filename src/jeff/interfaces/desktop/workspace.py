@@ -1,4 +1,8 @@
-"""Shared heading and native tab layout for the desktop workspace."""
+"""Shared heading and native tab layout for the desktop workspace.
+
+The scope header stays shared; navigating to Jobs after a proposal does not
+change the selected project or itself authorize an action.
+"""
 
 from PySide6 import QtWidgets  # type: ignore[import-not-found,unused-ignore]
 

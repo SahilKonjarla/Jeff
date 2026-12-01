@@ -1,4 +1,8 @@
-"""Provider-neutral speech fallback policy; no transport or credentials."""
+"""Provider-neutral speech fallback policy; no transport or credentials.
+
+Only a classified local engine failure may fall back. Mode and consent govern
+transcription and synthesis independently, regardless of provider choice.
+"""
 
 from collections.abc import Callable
 from dataclasses import dataclass

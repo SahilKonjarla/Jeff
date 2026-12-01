@@ -1,4 +1,8 @@
-"""Hold-to-talk lifecycle, independent of Qt and native input/audio APIs."""
+"""Hold-to-talk lifecycle, independent of Qt and native input/audio APIs.
+
+Timeouts close the stream but do not clear the held-key latch. Only release
+followed by a fresh press can acquire another stream.
+"""
 
 from collections.abc import Callable
 from enum import Enum

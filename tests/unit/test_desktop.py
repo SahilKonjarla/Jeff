@@ -1,4 +1,8 @@
-"""Exercise the desktop client boundary without starting a daemon or Git."""
+"""Exercise the desktop client boundary without starting a daemon or Git.
+
+Test voice's expected-daemon binding separately from normal desktop requests,
+while requiring the same immutable approval digest and explicit Start.
+"""
 
 from contextlib import nullcontext
 from datetime import UTC, datetime
@@ -31,7 +35,7 @@ from jeff.application.runtime import (
     RuntimeIdentityData,
 )
 from jeff.domain.execution import AuthorityState
-from jeff.infrastructure.runtime_ipc.project_client import RuntimeProjectClient
+from jeff.infrastructure.runtime_ipc.project_client import RuntimeProjectClient, fresh_for_instance
 from jeff.interfaces.desktop.review import review_summary
 from jeff.interfaces.desktop.session import ConsoleSession
 from jeff.interfaces.desktop.voice_pipeline import VoiceScope, spoken_test_failures
@@ -49,7 +53,7 @@ def test_scoped_proposal_refuses_replacement_daemon_before_send(
     scope = VoiceScope(tmp_path, uuid4(), uuid4())
 
     def propose(call: FreshExecutionCall, expected: UUID) -> FreshExecutionReply:
-        return client.fresh(call, expected_instance_id=expected)
+        return fresh_for_instance(client, call, expected)
 
     result = ConsoleSession(Mock(), Mock(), voice_proposal=propose).propose_pytest(
         tmp_path, voice_scope=scope
@@ -176,10 +180,12 @@ def test_pytest_proposal_and_exact_decision(
 
         def bound_propose(call: FreshExecutionCall, instance: UUID) -> FreshExecutionReply:
             assert instance == scope.daemon_id
-            return reply(call).model_copy(update={
-                "identity": scope.daemon_id,
-                "view": review.view,
-            })
+            return reply(call).model_copy(
+                update={
+                    "identity": scope.daemon_id,
+                    "view": review.view,
+                }
+            )
 
         voice = ConsoleSession(Mock(), Mock(), voice_proposal=bound_propose)
         assert voice.propose_pytest(tmp_path, voice_scope=scope).review is not None
@@ -187,40 +193,62 @@ def test_pytest_proposal_and_exact_decision(
         result = voice.propose_pytest(tmp_path, voice_scope=changed)
         assert result.proposal_uncertain and result.review is None
         if proof:
+
             def results(call: FreshExecutionCall) -> FreshExecutionReply:
                 assert call.operation == "tests.results" and call.job_id == review.view.job_id
-                return FreshExecutionReply.model_validate({
-                    "request_id": call.request_id,
-                    "operation": call.operation,
-                    "identity": scope.daemon_id,
-                    "ok": True,
-                    "view": review.view.model_copy(update={
-                        "state": AuthorityState.CONSUMED, "claim_state": "finished",
-                    }),
-                    "completion_state": "recorded",
-                    "completion": {
-                        "disposition": "completed",
-                        "outcome": {"exit_code": 1, "cleanup_verified": True},
-                        "output_facts": {
-                            "policy": "guarded_output_v1", "retention_limit": 1,
-                            "retained_bytes": 0, "stdout_source_bytes": 0, "stderr_source_bytes": 0,
-                            "stdout_eof": True, "stderr_eof": True, "aborted": False,
-                            "truncated": False, "guard_reason": "none",
+                return FreshExecutionReply.model_validate(
+                    {
+                        "request_id": call.request_id,
+                        "operation": call.operation,
+                        "identity": scope.daemon_id,
+                        "ok": True,
+                        "view": review.view.model_copy(
+                            update={
+                                "state": AuthorityState.CONSUMED,
+                                "claim_state": "finished",
+                            }
+                        ),
+                        "completion_state": "recorded",
+                        "completion": {
+                            "disposition": "completed",
+                            "outcome": {"exit_code": 1, "cleanup_verified": True},
+                            "output_facts": {
+                                "policy": "guarded_output_v1",
+                                "retention_limit": 1,
+                                "retained_bytes": 0,
+                                "stdout_source_bytes": 0,
+                                "stderr_source_bytes": 0,
+                                "stdout_eof": True,
+                                "stderr_eof": True,
+                                "aborted": False,
+                                "truncated": False,
+                                "guard_reason": "none",
+                            },
+                            "payload_state": "retained",
+                            "recorded_at_ms": 5,
                         },
-                        "payload_state": "retained", "recorded_at_ms": 5,
-                    },
-                    "pytest_result": {
-                        "status": "available",
-                        "report": {
-                            "version": 1, "run_token": "0" * 32, "passed": 1, "failed": 1,
-                            "exit_status": 1,
-                            "failures": [{
-                                "node_id": "test_service.py::test_expected[synthetic parameter]",
-                                "path": "test_service.py", "line": 1, "excerpt": "never speak this",
-                            }],
+                        "pytest_result": {
+                            "status": "available",
+                            "report": {
+                                "version": 1,
+                                "run_token": "0" * 32,
+                                "passed": 1,
+                                "failed": 1,
+                                "exit_status": 1,
+                                "failures": [
+                                    {
+                                        "node_id": (
+                                            "test_service.py::test_expected[synthetic parameter]"
+                                        ),
+                                        "path": "test_service.py",
+                                        "line": 1,
+                                        "excerpt": "never speak this",
+                                    }
+                                ],
+                            },
                         },
-                    },
-                })
+                    }
+                )
 
             execution.fresh.side_effect = results
             assert spoken_test_failures(scoped_review, scope, review.view) == (

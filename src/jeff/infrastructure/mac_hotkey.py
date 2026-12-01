@@ -1,11 +1,15 @@
-"""Carbon registration for one chord, without a keyboard event tap or input injection."""
+"""Carbon registration for one chord, without a keyboard event tap or input injection.
+
+The callback belongs to that registration and must stay alive if native removal
+cannot be confirmed. Refuse replacement registration in that state.
+"""
 
 import ctypes as c
 import sys
 from collections.abc import Callable
 from itertools import count
 
-from .voice_shortcut import Shortcut
+from jeff.application.voice_shortcut import HotkeyUnavailable, Shortcut
 
 _FRAMEWORKS = "/System/Library/Frameworks"
 _KEYBOARD = int.from_bytes(b"keyb")
@@ -27,10 +31,6 @@ _Handler = c.CFUNCTYPE(c.c_int32, c.c_void_p, c.c_void_p, c.c_void_p)
 _stranded_handler: "MacHotkey | None" = None
 
 
-class HotkeyUnavailable(Exception):
-    """The selected shortcut cannot be safely registered or removed."""
-
-
 def _carbon() -> c.CDLL:
     api = c.CDLL(f"{_FRAMEWORKS}/Carbon.framework/Carbon")
     pointer = c.c_void_p
@@ -38,7 +38,11 @@ def _carbon() -> c.CDLL:
     signatures = (
         (api.GetApplicationEventTarget, [], pointer),
         (api.GetEventKind, [pointer], uint),
-        (api.GetEventParameter, [pointer, uint, uint, pointer, c.c_ulong, pointer, pointer], c.c_int32),
+        (
+            api.GetEventParameter,
+            [pointer, uint, uint, pointer, c.c_ulong, pointer, pointer],
+            c.c_int32,
+        ),
         (
             api.InstallEventHandler,
             [pointer, _Handler, uint, c.POINTER(_EventType), pointer, c.POINTER(pointer)],
@@ -94,14 +98,17 @@ class MacHotkey:
         ):
             self.close()
             raise HotkeyUnavailable("Could not listen for the selected shortcut.")
-        if self._api.RegisterEventHotKey(
-            shortcut.key_code,
-            shortcut.modifiers,
-            _HotKeyID(_SIGNATURE, self._id),
-            target,
-            1,  # Exclusive registration; do not take over a chord.
-            c.byref(self._hotkey),
-        ) or not self._hotkey.value:
+        if (
+            self._api.RegisterEventHotKey(
+                shortcut.key_code,
+                shortcut.modifiers,
+                _HotKeyID(_SIGNATURE, self._id),
+                target,
+                1,  # Exclusive registration; do not take over a chord.
+                c.byref(self._hotkey),
+            )
+            or not self._hotkey.value
+        ):
             self.close()
             raise HotkeyUnavailable("Shortcut unavailable. It may already be in use.")
         self._on_edge = on_edge

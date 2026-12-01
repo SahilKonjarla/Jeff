@@ -1,6 +1,6 @@
 # Jeff
 
-Local, human-supervised developer assistant for **macOS**. Accepted work covers authenticated daemon lifecycle, project/Git questions, durable history, approved Docker and pytest jobs, and the fixed M05 service and terminal fixtures. M05 includes owned service control, an offline image build, and bounded container and native macOS terminals. M06 adds an optional macOS desktop for the same daemon, accepted within the recorded macOS fixture scope. M07 adds opt-in hold-to-talk capture for diagnostics; speech recognition and playback are not available yet. Models and Pi/MCP/SSH integration have not started.
+Local, human-supervised developer assistant for **macOS**. Accepted work covers authenticated daemon lifecycle, project/Git questions, durable history, approved Docker and pytest jobs, and the fixed M05 service and terminal fixtures. M05 includes owned service control, an offline image build, and bounded container and native macOS terminals. M06 adds an optional macOS desktop for the same daemon, accepted within the recorded macOS fixture scope. M07 adds opt-in capture-only diagnostics to the ordinary desktop. The isolated [Desktop Proof](scripts/README.md#m07-isolated-desktop-proof-operator-only) exercises local speech, exact review, and opt-in cloud transcription. Reasoning models and Pi/MCP/SSH integration have not started.
 
 Docker is the backend for explicitly declared application jobs, not a replacement for the native Jeff daemon or permission to containerize development checks. Linux Jeff client/runtime compatibility is out of scope. [Source map](src/README.md), [CLI contract and uncertainty guidance](src/jeff/interfaces/README.md), [test map](tests/README.md).
 
@@ -73,7 +73,7 @@ restart. Pending review controls are not restored automatically. The window and
 macOS menu bar provide explicit **Start Jeff…**, **Stop Jeff…**, project selection,
 and quiet mode. Start prompts for the PostgreSQL password and passes it through
 Jeff’s existing startup pipe without saving it. **Settings…** has session quiet
-mode and a no-audio shortcut test. The default is **Control+Shift+Space**;
+mode under **General** and a no-audio shortcut test under **Voice**. The default is **Control+Shift+Space**;
 apply another chord or reset it in Settings. The test temporarily registers
 only that chord without opening the mic. In **Console**, **Arm hold to talk** is
 available after connecting to a selected project. It requires existing macOS
@@ -221,7 +221,7 @@ Select an approved finite test set and a **fresh private Git-negative arena outs
 
 Python files stay within400 code-bearing lines; docstrings, comment-only/blank lines and multiline literal spans are excluded by the shared AST/token counter. Ruff's100-character line limit is separate. Domain is stdlib-only; application owns contracts, infrastructure/integrations own I/O, interfaces render and bootstrap composes. [Architecture](tests/architecture/README.md).
 
-`.env`/secret-bearing files need explicit approval; Jeff does not load them. No project distribution/license route is inferred. [Agent guidance](AGENTS.md), where present, preserves separate approval gates for publication, dependencies, infrastructure and milestone transitions.
+`.env` and other secret-bearing files need explicit approval. Ordinary Jeff does not load dotenv; isolated Desktop Proof can read only `OPENAI_API_KEY` on an authorized fallback, as documented in the [proof setup](scripts/README.md#m07-isolated-desktop-proof-operator-only). No project distribution/license route is inferred. [Agent guidance](AGENTS.md), where present, preserves separate approval gates for publication, dependencies, infrastructure and milestone transitions.
 
 ## Disposable examples
 

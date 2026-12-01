@@ -1,4 +1,8 @@
-"""Build and verify a disposable local probe bundle; never launch it."""
+"""Build and verify a disposable local probe bundle; never launch it.
+
+The embedded interpreter and sources stay tied to this checkout. The local
+signature verifies the bundle, not portability or macOS permission attribution.
+"""
 
 import argparse
 import json
@@ -55,13 +59,21 @@ def build(*, desktop: bool = False) -> Path:
     )
     subprocess.run(
         [
-            "/usr/bin/clang", "-fobjc-arc", "-fblocks", "-Wl,-export_dynamic",
+            "/usr/bin/clang",
+            "-fobjc-arc",
+            "-fblocks",
+            "-Wl,-export_dynamic",
             f"-DJEFF_BUNDLE_ID={json.dumps(bundle_id)}",
             f"-DJEFF_PY_LIBRARY={json.dumps(str(library))}",
             f"-DJEFF_PY_EXECUTABLE={json.dumps(str(python))}",
             f"-DJEFF_PY_ENTRY={json.dumps(entry)}",
-            "-framework", "Foundation", "-framework", "AVFoundation",
-            str(_ROOT / "scripts/m07_mic_launcher.m"), "-o", str(binary),
+            "-framework",
+            "Foundation",
+            "-framework",
+            "AVFoundation",
+            str(_ROOT / "scripts/m07_mic_launcher.m"),
+            "-o",
+            str(binary),
         ],
         check=True,
     )

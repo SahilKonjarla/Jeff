@@ -1,4 +1,8 @@
-"""Proof composition checks; no real credentials, traffic, or audio devices."""
+"""Proof composition checks; no real credentials, traffic, or audio devices.
+
+A fake send boundary exercises policy changes after fallback was chosen, so an
+opt-out followed by opt-in cannot revive the previous utterance.
+"""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -7,15 +11,15 @@ from uuid import uuid4
 
 import pytest
 
-from jeff.interfaces.desktop.openai_transcription import (
-    CloudTranscriptionUnavailable,
-    TranscriptionRequest,
-    TranscriptionResponse,
-)
-from jeff.interfaces.desktop.speech_fallback import (
+from jeff.application.speech_fallback import (
     LocalEngineFailure,
     SpeechMode,
     SpeechRequestCancelled,
+)
+from jeff.infrastructure.openai_transcription import (
+    CloudTranscriptionUnavailable,
+    TranscriptionRequest,
+    TranscriptionResponse,
 )
 from jeff.interfaces.desktop.voice_pipeline import RecognitionRequest, VoiceScope
 from scripts.m07_cloud_stt import ProofCloudSTT

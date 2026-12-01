@@ -81,10 +81,13 @@ def create_fresh_execution_client() -> FreshExecutionClient:
 
 
 def fresh_for_instance(call: FreshExecutionCall, instance: UUID) -> FreshExecutionReply:
-    """Use the authenticated daemon bound to the displayed proof scope."""
-    return _runtime.RuntimeProjectClient(_runtime._selected_layout).fresh(
-        call, expected_instance_id=instance
-    )
+    """Use the authenticated daemon bound to the displayed proof scope.
+
+    This factory neither starts Jeff nor lets the proof retarget a displayed action.
+    """
+    from jeff.infrastructure.runtime_ipc.project_client import fresh_for_instance as scoped_fresh
+
+    return scoped_fresh(_runtime.RuntimeProjectClient(_runtime._selected_layout), call, instance)
 
 
 def create_activity_client() -> ActivityClient:

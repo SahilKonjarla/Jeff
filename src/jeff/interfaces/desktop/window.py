@@ -1,4 +1,8 @@
-"""Connected macOS console; all client I/O runs outside the Qt event loop."""
+"""Connected macOS console; all client I/O runs outside the Qt event loop.
+
+Connection changes invalidate voice scope and pending review controls. The proof
+reuses the same explicit proposal, approval, and Start workflow.
+"""
 
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -16,7 +20,6 @@ from jeff.application.runtime import ControlSuccess, RuntimeControl
 
 from .icons import jeff_icon
 from .inbox import InboxResult
-from .mac_audio_capture import MicrophoneCapture
 from .inbox_window import build_inbox
 from .lifecycle import DesktopControls
 from .log_follow import LogFollow
@@ -32,7 +35,7 @@ from .session import (
     PendingReview,
     ProjectAnswer,
 )
-from .voice_controls import VoiceControls
+from .voice_controls import UNAVAILABLE_VOICE_DEVICES, VoiceControls, VoiceDevices
 from .voice_pipeline import VoicePipeline, VoiceScope, VoiceTestIntent, spoken_test_failures
 from .workspace import Workspace
 
@@ -48,6 +51,7 @@ class ConsoleWindow:
         voice_pipeline: VoicePipeline | None = None,
         notification_read: Callable[[Path], InboxResult] | None = None,
         voice_settings: Callable[[QtWidgets.QVBoxLayout], None] = lambda _: None,
+        voice_devices: VoiceDevices = UNAVAILABLE_VOICE_DEVICES,
     ) -> None:
         self.session = session
         self.daemon_stopped = False
@@ -119,7 +123,9 @@ class ConsoleWindow:
         self.voice = VoiceControls(
             self.window,
             lambda: self.lifecycle.shortcut,
-            capture=lambda: MicrophoneCapture(retain_audio=voice_pipeline is not None),
+            register=voice_devices.register,
+            capture=voice_devices.capture,
+            input_problem=voice_devices.input_problem,
             pipeline=voice_pipeline,
             scope=self.voice_scope,
             propose=self.request_voice_pytest if self.session.voice_proposal is not None else None,
@@ -129,6 +135,7 @@ class ConsoleWindow:
         self.voice.spoken.toggled.connect(self.notification_poll.reset)
         self.notification_poll.quiet.toggled.connect(self.voice.mute_notification_if_needed)
         self.workspace.console.addWidget(self.voice)
+
         def configure_voice(layout: QtWidgets.QVBoxLayout) -> None:
             self.voice.add_settings(layout)
             voice_settings(layout)
@@ -143,6 +150,7 @@ class ConsoleWindow:
             self.choose_project,
             lambda: self.voice.disarm("Settings opened. Arm again to use the mic."),
             configure_voice,
+            register_shortcut=voice_devices.register,
         )
         layout.addLayout(self.lifecycle.row)
         self.stale = QtWidgets.QLabel(
@@ -209,7 +217,9 @@ class ConsoleWindow:
         self.voice.set_ready(voice_ready)
         project_ready = idle and voice_ready
         proposal_ready = project_ready and self.can_propose and not self.proposal_uncertain
-        self.voice.set_proposal_available(proposal_ready and self.session.voice_proposal is not None)
+        self.voice.set_proposal_available(
+            proposal_ready and self.session.voice_proposal is not None
+        )
         self.ask.setEnabled(project_ready)
         has_execution = self.session.execution is not None
         can_review = has_execution or self.session.voice_review is not None
@@ -389,7 +399,9 @@ class ConsoleWindow:
         target = self.job_target
         request = self.session.voice_review
         if (
-            target is None or request is None or self.voice_scope() != scope
+            target is None
+            or request is None
+            or self.voice_scope() != scope
             or target.daemon_id != scope.daemon_id
             or target.view.project_id != scope.project_id
             or target.view.canonical_root != scope.directory
@@ -531,11 +543,15 @@ def open_console(
     control: Callable[[], RuntimeControl],
     execution: Callable[[], FreshExecutionClient],
     start_runtime: Callable[[str], ControlSuccess | Failure],
+    *,
+    voice_devices: VoiceDevices = UNAVAILABLE_VOICE_DEVICES,
 ) -> int:
     """Run the optional console without starting or stopping the daemon implicitly."""
     app = QtWidgets.QApplication(["jeff desktop"])
     app.setWindowIcon(jeff_icon("app"))
-    console = ConsoleWindow(ConsoleSession(client, control, execution), start_runtime)
+    console = ConsoleWindow(
+        ConsoleSession(client, control, execution), start_runtime, voice_devices=voice_devices
+    )
     console.window.show()
     try:
         return int(app.exec())

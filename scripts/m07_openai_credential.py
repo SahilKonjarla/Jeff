@@ -1,4 +1,8 @@
-"""Load only the OpenAI key on demand for Desktop Proof; never source shell files."""
+"""Load only the OpenAI key on demand for Desktop Proof; never source shell files.
+
+This deliberately accepts a single-line assignment, not shell expansion or a
+production configuration profile. An unsafe first file must not fall through.
+"""
 
 import os
 import re
@@ -60,7 +64,7 @@ def _read_key(path: Path) -> str | None:
         key = _KEY.match(line)
         if key is None:
             continue
-        assignment = line[key.end():].lstrip()
+        assignment = line[key.end() :].lstrip()
         match = _VALUE.fullmatch(assignment[1:].strip()) if assignment.startswith("=") else None
         if match is None or value is not None:
             raise CredentialFileError("Invalid or duplicate OPENAI_API_KEY assignment")

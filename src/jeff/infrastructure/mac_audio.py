@@ -1,4 +1,8 @@
-"""Read-only macOS microphone diagnostics; never prompt or acquire input."""
+"""Read-only macOS microphone diagnostics; never prompt or acquire input.
+
+Permission applies to the calling process and does not prove capture readiness.
+The default input snapshot can become stale before a later hold.
+"""
 
 import ctypes as c
 import sys
@@ -120,9 +124,7 @@ class _MacAudioInspection:
             selector = objc.sel_registerName
             selector.argtypes, selector.restype = [c.c_char_p], c.c_void_p
             # On ARM64 the fixed Objective-C arguments must use the correct ABI.
-            send = c.CFUNCTYPE(c.c_long, c.c_void_p, c.c_void_p, c.c_void_p)(
-                ("objc_msgSend", objc)
-            )
+            send = c.CFUNCTYPE(c.c_long, c.c_void_p, c.c_void_p, c.c_void_p)(("objc_msgSend", objc))
             device_class = get_class(b"AVCaptureDevice")
             status_method = selector(b"authorizationStatusForMediaType:")
         except (AttributeError, ValueError) as error:

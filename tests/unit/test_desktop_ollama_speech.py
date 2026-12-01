@@ -1,4 +1,8 @@
-"""Speech adapter contracts; all loopback requests are mocked."""
+"""Speech adapter contracts; all loopback requests are mocked.
+
+Pin model identity before audio upload and test client-side cancellation without
+assuming that a local runner stopped its work.
+"""
 
 import io
 import json
@@ -8,7 +12,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from jeff.interfaces.desktop.ollama_speech import (
+from jeff.infrastructure.ollama_speech import (
     MODEL,
     MODEL_DIGEST,
     OllamaSpeech,
@@ -18,9 +22,9 @@ from jeff.interfaces.desktop.ollama_speech import (
 
 
 def fixture_model(digest: str = MODEL_DIGEST) -> bytes:
-    return json.dumps({
-        "models": [{"name": MODEL, "digest": digest, "capabilities": ["audio", "speech"]}]
-    }).encode()
+    return json.dumps(
+        {"models": [{"name": MODEL, "digest": digest, "capabilities": ["audio", "speech"]}]}
+    ).encode()
 
 
 def test_transcription_uses_only_pinned_local_model_and_in_memory_wav(
@@ -60,7 +64,7 @@ def test_speech_pcm_is_wrapped_without_a_file(monkeypatch: pytest.MonkeyPatch) -
 def test_cancel_closes_socket_direction_and_fences_the_old_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from jeff.interfaces.desktop import ollama_speech
+    from jeff.infrastructure import ollama_speech
 
     ollama = OllamaSpeech()
     connection = Mock()

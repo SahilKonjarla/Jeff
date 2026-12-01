@@ -1,4 +1,8 @@
-"""Bounded loopback speech requests for the locally proved Ollama model."""
+"""Bounded loopback speech requests for the locally proved Ollama model.
+
+A missing pinned model is local unavailability; a different digest under the
+requested tag is a policy refusal, not permission to send the clip to cloud.
+"""
 
 import http.client
 import io
@@ -8,7 +12,7 @@ import threading
 import uuid
 import wave
 
-from .speech_fallback import LocalEngineFailure
+from jeff.application.speech_fallback import LocalEngineFailure
 
 MODEL = "lfm3-audio:2b-mlx-bf16"
 MODEL_DIGEST = "d950f68bfdd86a242d0dfe323e0663648e4e60ee6e32f19d0f2e94f2c772c332"
@@ -108,12 +112,14 @@ class OllamaSpeech:
         boundary = uuid.uuid4().hex
         fields = {"model": MODEL, "language": "en", "response_format": "json"}
         form = b"".join(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+            (
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'
+            ).encode()
             for key, value in fields.items()
         )
         header = (
             f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.wav"\r\n'
-            'Content-Type: audio/wav\r\n\r\n'
+            "Content-Type: audio/wav\r\n\r\n"
         ).encode()
         reply = self._request(
             generation,

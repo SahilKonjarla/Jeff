@@ -1,6 +1,6 @@
 # Development scripts
 
-**Status:** M01 demo-project generation implemented. These helpers are not part of the installed Jeff runtime; production imports of `scripts`/`tests` are rejected by architecture checks.
+**Scope:** These development and proof helpers are not part of the installed Jeff runtime; production imports of `scripts`/`tests` are rejected by architecture checks.
 
 ## M07 built-in microphone check (operator only)
 

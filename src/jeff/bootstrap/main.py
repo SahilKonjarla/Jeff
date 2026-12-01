@@ -67,6 +67,8 @@ def _open_desktop() -> int:
         return 1
     try:
         from jeff.interfaces.desktop.window import open_console
+
+        from .desktop_voice import desktop_voice_devices
     except ModuleNotFoundError as error:
         if error.name not in {"PySide6", "shiboken6"}:
             raise
@@ -80,6 +82,7 @@ def _open_desktop() -> int:
         create_runtime_controller,
         create_fresh_execution_client,
         _start_desktop_runtime,
+        voice_devices=desktop_voice_devices(),
     )
 
 
