@@ -48,6 +48,7 @@ class RecognitionRequest:
 
 
 ScopedRecognizer = Callable[[RecognitionRequest, bytes, int], str]
+FailureLookup = Callable[[VoiceScope], Callable[[], str | None] | None]
 
 
 def spoken_branch(client: ProjectClient, scope: VoiceScope) -> str | None:
@@ -169,7 +170,7 @@ class VoicePipeline:
         play: Callable[[bytes], Playback] | None = None,
         cancel_work: Callable[[], None] = lambda: None,
         preview_test_intent: bool = False,
-        select_failures: Callable[[VoiceScope], Callable[[], str | None] | None] | None = None,
+        select_failures: FailureLookup | None = None,
         measure: bool = False,
         scoped_recognize: ScopedRecognizer | None = None,
         stream_speak: Callable[[str], StreamingPlayer] | None = None,
@@ -308,7 +309,13 @@ class VoicePipeline:
             else:
                 self._submit(VoiceState.RECOGNIZING, self._recognize, audio, self._rate)
 
-    def poll(self, scope: VoiceScope | None, *, silent: bool = False) -> None:
+    def poll(
+        self,
+        scope: VoiceScope | None,
+        *,
+        silent: bool = False,
+        select_failures: FailureLookup | None = None,
+    ) -> None:
         if (
             (self._answer is not None and self._answer[0] != scope)
             or (self._test_intent is not None and self._test_intent.scope != scope)
@@ -352,6 +359,7 @@ class VoicePipeline:
             self._reset(VoiceState.FAILED)
             return
         if self.state is VoiceState.RECOGNIZING:
+            failures = select_failures or self._select_failures
             scope = self._scope
             if scope is not None and isinstance(result, str) and result.strip():
                 request = self._recognition_request
@@ -362,12 +370,12 @@ class VoicePipeline:
             if scope is not None and isinstance(result, str) and _is_branch_question(result):
                 self._submit(VoiceState.ASKING, self._ask, scope)
             elif (
-                self._select_failures is not None
+                failures is not None
                 and scope is not None
                 and isinstance(result, str)
                 and _is_failures_question(result)
             ):
-                lookup = self._select_failures(scope)
+                lookup = failures(scope)
                 self._submit(
                     VoiceState.ASKING, lookup or (lambda: "No reviewed test job is selected.")
                 )

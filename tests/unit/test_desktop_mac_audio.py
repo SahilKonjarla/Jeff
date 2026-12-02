@@ -9,12 +9,14 @@ from unittest.mock import Mock
 
 import pytest
 
+from jeff.application.voice_diagnostics import AudioDeviceStatus, AudioRoute
 from jeff.infrastructure import mac_audio
 from jeff.infrastructure.mac_audio import (
     DefaultInputStatus,
     MicrophoneDiagnostics,
     MicrophonePermission,
     diagnose_microphone,
+    diagnose_speaker,
 )
 
 
@@ -99,4 +101,26 @@ def test_non_macos_does_not_load_native_frameworks(monkeypatch: pytest.MonkeyPat
     assert diagnose_microphone() == MicrophoneDiagnostics(
         MicrophonePermission.UNAVAILABLE, DefaultInputStatus.UNAVAILABLE
     )
+    assert diagnose_speaker() == AudioRoute(AudioDeviceStatus.UNAVAILABLE)
     no_native.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("ids", "expected"),
+    [
+        ((28, 28), AudioRoute(AudioDeviceStatus.AVAILABLE, "Speakers Test")),
+        ((28, 29), AudioRoute(AudioDeviceStatus.UNAVAILABLE)),
+        ((0,), AudioRoute(AudioDeviceStatus.NO_DEVICE)),
+    ],
+)
+def test_speaker_route_is_read_only_and_rejects_stale_default(
+    ids: tuple[int, ...], expected: AudioRoute
+) -> None:
+    output = Mock(spec=["default_output_id", "output_name"])
+    output.default_output_id.side_effect = ids
+    output.output_name.return_value = "Speakers\x1bTest"
+    assert diagnose_speaker(output) == expected
+    if ids[0]:
+        output.output_name.assert_called_once_with(ids[0])
+    else:
+        output.output_name.assert_not_called()

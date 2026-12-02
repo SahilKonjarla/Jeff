@@ -1,34 +1,23 @@
-"""Read-only macOS microphone diagnostics; never prompt or acquire input.
+"""Read-only macOS audio defaults; never prompt, record, or play a sound.
 
-Permission applies to the calling process and does not prove capture readiness.
-The default input snapshot can become stale before a later hold.
+Permission applies to the calling process. The routes may change after inspection.
 """
 
 import ctypes as c
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from enum import Enum
 from typing import Protocol
+
+from jeff.application.voice_diagnostics import AudioDeviceStatus, AudioRoute, VoiceDeviceReport
+from jeff.application.voice_diagnostics import MicrophonePermission as MicrophonePermission
+
+DefaultInputStatus = AudioDeviceStatus
 
 _FRAMEWORKS = "/System/Library/Frameworks"
 _SYSTEM_OBJECT = 1
 _UNKNOWN_OBJECT = 0
 _UTF8 = 0x08000100
-
-
-class MicrophonePermission(Enum):
-    NOT_DETERMINED = "not_determined"
-    RESTRICTED = "restricted"
-    DENIED = "denied"
-    AUTHORIZED = "authorized"
-    UNAVAILABLE = "unavailable"
-
-
-class DefaultInputStatus(Enum):
-    AVAILABLE = "available"
-    NO_DEVICE = "no_device"
-    UNAVAILABLE = "unavailable"
 
 
 @dataclass(frozen=True)
@@ -44,6 +33,12 @@ class AudioInspection(Protocol):
     def default_input_id(self) -> int: ...
 
     def input_name(self, object_id: int) -> str: ...
+
+
+class OutputInspection(Protocol):
+    def default_output_id(self) -> int: ...
+
+    def output_name(self, object_id: int) -> str: ...
 
 
 _AUTHORIZATION_STATUSES = {
@@ -76,18 +71,41 @@ def diagnose_microphone(inspection: AudioInspection | None = None) -> Microphone
         inspection = _MacAudioInspection()
 
     permission = microphone_permission(inspection.permission_status)
+    route = _default_route(inspection.default_input_id, inspection.input_name)
+    return MicrophoneDiagnostics(permission, route.status, route.name)
 
+
+def diagnose_speaker(inspection: OutputInspection | None = None) -> AudioRoute:
+    """Read the device used for normal playback, not the sound-effects route."""
+    if inspection is None:
+        if sys.platform != "darwin":
+            return AudioRoute(AudioDeviceStatus.UNAVAILABLE)
+        inspection = _MacAudioInspection()
+    return _default_route(inspection.default_output_id, inspection.output_name)
+
+
+def diagnose_voice_devices() -> VoiceDeviceReport:
+    microphone = diagnose_microphone()
+    return VoiceDeviceReport(
+        AudioRoute(microphone.input_status, microphone.input_name),
+        diagnose_speaker(),
+        microphone.permission,
+    )
+
+
+def _default_route(read_id: Callable[[], int], read_name: Callable[[int], str]) -> AudioRoute:
     try:
-        object_id = inspection.default_input_id()
+        object_id = read_id()
         if object_id == _UNKNOWN_OBJECT:
-            return MicrophoneDiagnostics(permission, DefaultInputStatus.NO_DEVICE)
-        name = inspection.input_name(object_id)
+            return AudioRoute(AudioDeviceStatus.NO_DEVICE)
+        raw = read_name(object_id)
+        name = "".join(ch if ch.isprintable() else " " for ch in raw[:256]).strip()
         # A route change during inspection can make the name stale. Do not retry or guess.
-        if name.strip() and inspection.default_input_id() == object_id:
-            return MicrophoneDiagnostics(permission, DefaultInputStatus.AVAILABLE, name)
+        if name and read_id() == object_id:
+            return AudioRoute(AudioDeviceStatus.AVAILABLE, name)
     except (OSError, LookupError, UnicodeError):
         pass
-    return MicrophoneDiagnostics(permission, DefaultInputStatus.UNAVAILABLE)
+    return AudioRoute(AudioDeviceStatus.UNAVAILABLE)
 
 
 def _framework(name: str) -> c.CDLL:
@@ -146,11 +164,19 @@ class _MacAudioInspection:
         _read_property(_SYSTEM_OBJECT, b"dIn ", output)
         return output.value
 
+    def default_output_id(self) -> int:
+        output = c.c_uint32()
+        _read_property(_SYSTEM_OBJECT, b"dOut", output)
+        return output.value
+
     def input_name(self, object_id: int) -> str:
-        return self._input_string(object_id, b"lnam")
+        return self._device_string(object_id, b"lnam")
+
+    def output_name(self, object_id: int) -> str:
+        return self._device_string(object_id, b"lnam")
 
     def input_uid(self, object_id: int) -> str:
-        return self._input_string(object_id, b"uid ")
+        return self._device_string(object_id, b"uid ")
 
     def input_alive(self, object_id: int) -> bool:
         value = c.c_uint32()
@@ -163,7 +189,7 @@ class _MacAudioInspection:
         return value.value
 
     @staticmethod
-    def _input_string(object_id: int, selector: bytes) -> str:
+    def _device_string(object_id: int, selector: bytes) -> str:
         try:
             cf = _framework("CoreFoundation")
             read = cf.CFStringGetCString
@@ -176,11 +202,11 @@ class _MacAudioInspection:
         ref = c.c_void_p()
         _read_property(object_id, selector, ref)
         if not ref.value:
-            raise OSError("Core Audio returned no input string")
+            raise OSError("Core Audio returned no device string")
         try:
             buffer = c.create_string_buffer(4096)
             if not read(ref, buffer, len(buffer), _UTF8):
-                raise OSError("Could not decode input device string")
+                raise OSError("Could not decode audio device string")
             return buffer.value.decode("utf-8")
         finally:
             release(ref)

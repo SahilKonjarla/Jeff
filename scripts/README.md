@@ -58,6 +58,16 @@ query, or permission prompt. The running probe reports changes in its own permis
 A successful system reset is not evidence that a running probe detected the change. Compare the
 reports only within an explicitly approved live test; never reset other grants.
 
+## Local Jeff desktop app (development install)
+
+In the checkout's existing `.venv`, run
+`.venv/bin/python -m scripts.build_m07_mic_check --jeff-desktop` to build and verify
+`.agent-work/temporary/Jeff.app`. The build never launches the app. It will not replace an
+existing bundle; quit and move the existing bundle aside before building a replacement.
+Run `.venv/bin/jeff desktop` to pass the CLI's selected installation paths to the app.
+This local ad-hoc signed app is not a distributable installer. It uses a microphone permission
+identity distinct from Desktop Proof and does not arm the microphone at launch.
+
 ## M07 isolated desktop proof (operator only)
 
 With the existing M06 proof daemon already running against `jeff_cli_proof_testing`, build

@@ -10,6 +10,7 @@ from jeff.application.dispatch import ProjectClient
 from jeff.application.execution import ExecutionCancelClient, ExecutionClient, FreshExecutionClient
 from jeff.application.execution.pty_terminal import TerminalAttachment
 from jeff.application.runtime import RuntimeControl
+from jeff.application.voice_diagnostics import VoiceDeviceReport
 
 from . import (
     execution_commands,
@@ -17,6 +18,7 @@ from . import (
     project_commands,
     review_commands,
     runtime_commands,
+    voice_commands,
 )
 
 
@@ -32,6 +34,9 @@ def create_app(
     pty_review: Callable[[UUID, bytes], dict[str, object]] | None = None,
     *,
     desktop: Callable[[], int] | None = None,
+    voice_diagnostics: Callable[[], VoiceDeviceReport] | None = None,
+    configure_voice: Callable[[], int] | None = None,
+    voice_catalog: Callable[[], tuple[tuple[str, str], ...]] | None = None,
 ) -> typer.Typer:
     """Build a CLI without invoking factories or selecting an installation.
 
@@ -80,5 +85,14 @@ def create_app(
         def open_desktop() -> None:
             """Open the macOS desktop console without starting the daemon."""
             raise typer.Exit(desktop())
+
+    if voice_diagnostics is not None:
+        voice_commands.register(
+            app,
+            voice_diagnostics,
+            desktop=desktop,
+            configure_voice=configure_voice,
+            catalog=voice_catalog,
+        )
 
     return app

@@ -14,7 +14,9 @@ from jeff.application.voice_shortcut import (
     unavailable_shortcut,
 )
 
+from .icons import jeff_icon
 from .session import ProjectAnswer
+from .voice_controls import MicrophoneActivity
 from .voice_shortcut_settings import ShortcutSettings
 
 
@@ -74,10 +76,13 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
             self.row.addWidget(button)
             button.clicked.connect(callback)
         self.menu = None
-        self.menu_start = self.menu_stop = self.menu_quiet = None
+        self.menu_start = self.menu_stop = self.menu_quiet = self.menu_mic = None
         if tray.isSystemTrayAvailable():
             self.menu = QtWidgets.QMenu(window)
             self.menu.addAction("Open Jeff console", self.open_console)
+            self.menu_mic = self.menu.addAction("")
+            self.menu_mic.setEnabled(False)
+            self.update_microphone_activity(MicrophoneActivity.OFF)
             self.menu.addAction("Choose project…", lambda: self.switch_project(choose_project))
             self.menu_start = self.menu.addAction("Start Jeff…", self.start)
             self.menu_stop = self.menu.addAction("Stop Jeff…", self.stop)
@@ -93,6 +98,14 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
             tray.setContextMenu(self.menu)
             tray.show()
             window.installEventFilter(self)
+
+    def update_microphone_activity(self, activity: MicrophoneActivity) -> None:
+        if self.menu_mic is None:
+            return
+        label = f"Microphone: {activity.value}"
+        self.menu_mic.setText(label)
+        self.tray.setToolTip(f"Jeff · {label}")
+        self.tray.setIcon(jeff_icon("tray" if activity is MicrophoneActivity.OFF else "tray-mic"))
 
     def sync(self, *, idle: bool, stopped: bool, running: bool) -> None:
         self.allow_start = idle and stopped and self.start_runtime is not None
@@ -161,6 +174,12 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
             self.submit(lambda: lifecycle_result("stop", lambda: self.control().stop()))
 
     def settings(self) -> None:
+        self._show_settings(voice_first=False)
+
+    def open_voice_settings(self) -> None:
+        self._show_settings(voice_first=True)
+
+    def _show_settings(self, *, voice_first: bool) -> None:
         """Disarm first so the settings shortcut test owns the only registration."""
         if self._modal_open():
             return
@@ -176,6 +195,8 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
         voice_layout = QtWidgets.QVBoxLayout(voice_page)
         tabs.addTab(general_page, "General")
         tabs.addTab(voice_page, "Voice")
+        if voice_first:
+            tabs.setCurrentWidget(voice_page)
         layout.addWidget(tabs)
         quiet = QtWidgets.QCheckBox("Quiet mode for this desktop session")
         quiet.setEnabled(self.quiet.isEnabled())

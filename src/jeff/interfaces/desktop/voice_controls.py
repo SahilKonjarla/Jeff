@@ -1,11 +1,12 @@
 """Desktop voice controls; the shared widget never requests permission.
 
-Ordinary desktop discards captured audio. Desktop Proof injects speech and can
+Ordinary desktop can answer a local branch question. Desktop Proof can also
 present a completion alert while disarmed, without owning the microphone.
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import StrEnum
 from time import monotonic, time
 from typing import Protocol
 
@@ -23,12 +24,26 @@ from jeff.application.voice_shortcut import (
 
 from .inbox import InboxResult
 from .session import PYTEST_INPUTS, PYTEST_PROFILE
-from .voice_pipeline import Playback, VoicePipeline, VoiceScope, VoiceState, VoiceTestIntent
+from .voice_pipeline import (
+    FailureLookup,
+    Playback,
+    VoicePipeline,
+    VoiceScope,
+    VoiceState,
+    VoiceTestIntent,
+)
 from .voice_preview import NO_LIVE_OPTIONS, VoiceLiveOptions
 
 _EVENT_GAP_SECONDS = 2.0
 _POLL_INTERVAL_MS = 100
 _CUE_INTERVAL_MS = 15
+
+
+class MicrophoneActivity(StrEnum):
+    OFF = "Off"
+    STARTING = "Starting"
+    CAPTURING = "Capturing"
+    CLEANUP_UNCONFIRMED = "Cleanup unconfirmed"
 
 
 class Capture(Protocol):
@@ -69,6 +84,8 @@ UNAVAILABLE_VOICE_DEVICES = VoiceDevices()
 class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
     """Own the registration, timers and one disposable capture controller per arm."""
 
+    microphone_activity_changed = QtCore.Signal(object)
+
     def __init__(
         self,
         window: QtWidgets.QWidget,
@@ -82,6 +99,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         pipeline: VoicePipeline | None = None,
         scope: Callable[[], VoiceScope | None] = lambda: None,
         propose: Callable[[VoiceTestIntent], bool] | None = None,
+        select_failures: FailureLookup | None = None,
         quiet: Callable[[], bool] = lambda: False,
         spoken_notifications: bool = False,
         live: VoiceLiveOptions = NO_LIVE_OPTIONS,
@@ -92,6 +110,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         self._clock, self._wall = clock, wall
         self._pipeline, self._scope = pipeline, scope
         self._propose = propose
+        self._select_failures = select_failures
         self._quiet = quiet
         self._spoken_available = spoken_notifications
         self._live = live
@@ -105,7 +124,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         self._registration: Registration | None = None
         self._ready = self._blocked = self._disposed = False
         self._generation = 0
-        self._awaiting_running = False
+        self._microphone_activity = MicrophoneActivity.OFF
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         group = QtWidgets.QGroupBox("Voice")
@@ -180,6 +199,15 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
             app.applicationStateChanged.connect(self._app_state)
             app.aboutToQuit.connect(self.dispose)
         self._sync()
+
+    @property
+    def microphone_activity(self) -> MicrophoneActivity:
+        return self._microphone_activity
+
+    def _set_microphone_activity(self, activity: MicrophoneActivity) -> None:
+        if activity is not self._microphone_activity:
+            self._microphone_activity = activity
+            self.microphone_activity_changed.emit(activity)
 
     def add_settings(self, layout: QtWidgets.QVBoxLayout) -> None:
         if self._pipeline is None:
@@ -453,7 +481,11 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
             pipeline = self._pipeline
             if self._registration is not None and pipeline is not None:
                 before = pipeline.state
-                pipeline.poll(self._scope(), silent=self.silent.isChecked())
+                pipeline.poll(
+                    self._scope(),
+                    silent=self.silent.isChecked(),
+                    select_failures=self._select_failures,
+                )
                 if pipeline.state is not before:
                     self._render_speech(pipeline.state)
                 self._render_answer()
@@ -499,6 +531,8 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
                     "\nRequest only after reviewing these inputs as non-secret public data. "
                     "Inputs and arguments may persist."
                 )
+            else:
+                display += "\nTo continue, use Request pytest run in the Jobs tab."
         self.proposal_button.setVisible(intent is not None and self._propose is not None)
         self.proposal_button.setEnabled(intent is not None and self._proposal_available)
         self.answer.setText(display)
@@ -539,7 +573,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
             VoiceState.SYNTHESIZING: "Generating the spoken reply locally…",
             VoiceState.SPEAKING: "Speaking · Press the shortcut to interrupt.",
             VoiceState.TEST_INTENT: "Review the interpreted test request below.",
-            VoiceState.UNSUPPORTED: "That phrase isn’t supported by this voice proof.",
+            VoiceState.UNSUPPORTED: "That phrase isn’t supported by Jeff voice.",
             VoiceState.FAILED: "Local speech unavailable. Check the pinned Ollama model.",
         }
         self.status.setText(f"Mic OFF · {messages.get(state, 'Ready for a fresh press.')}")
@@ -556,13 +590,14 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
             self._pipeline.clear_answer()
             self._render_answer()
         if event is CaptureEvent.CLOSE_UNCONFIRMED:
+            self._set_microphone_activity(MicrophoneActivity.CLEANUP_UNCONFIRMED)
             self._blocked = True
             self.disarm()
         elif event is CaptureEvent.OPENED:
-            self._awaiting_running = True
+            self._set_microphone_activity(MicrophoneActivity.STARTING)
             self.status.setText("Mic STARTING · Release the shortcut to stop.")
         elif event is not None:
-            self._awaiting_running = False
+            self._set_microphone_activity(MicrophoneActivity.OFF)
             messages = {
                 CaptureEvent.RELEASED: "Released. Ready for a fresh press.",
                 CaptureEvent.NO_SPEECH: "No activity. Release before pressing again.",
@@ -575,8 +610,8 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
                 ),
             }
             self.status.setText(f"Mic OFF · {messages.get(event, 'Capture stopped.')}")
-        elif checking_running and self._awaiting_running:
-            self._awaiting_running = False
+        elif checking_running and self._microphone_activity is MicrophoneActivity.STARTING:
+            self._set_microphone_activity(MicrophoneActivity.CAPTURING)
             self.status.setText("Mic CAPTURING · Release the shortcut to stop.")
 
     def _operator_disarm(self) -> None:
@@ -590,7 +625,6 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
 
     def disarm(self, reason: str = "Disarmed.") -> None:
         self._generation += 1
-        self._awaiting_running = False
         self._hold_scope = None
         self._key_held = False
         self._stop_cue()
@@ -616,11 +650,14 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
                 registration.close()
             except HotkeyUnavailable:
                 self._blocked = True
-        if closure_failed or self._blocked:
+        if closure_failed:
             self._blocked = True
-            self.status.setText("Capture or shortcut cleanup unconfirmed. Quit Jeff desktop.")
+            self._set_microphone_activity(MicrophoneActivity.CLEANUP_UNCONFIRMED)
+            self.status.setText("Microphone cleanup unconfirmed. Quit Jeff desktop.")
         else:
-            self.status.setText(f"Mic OFF · {reason}")
+            self._set_microphone_activity(MicrophoneActivity.OFF)
+            message = "Desktop cleanup unconfirmed. Quit Jeff desktop." if self._blocked else reason
+            self.status.setText(f"Mic OFF · {message}")
         self._sync()
         self._sync_stop_speaking()
 

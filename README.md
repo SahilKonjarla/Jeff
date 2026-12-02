@@ -1,6 +1,6 @@
 # Jeff
 
-Local, human-supervised developer assistant for **macOS**. Accepted work covers authenticated daemon lifecycle, project/Git questions, durable history, approved Docker and pytest jobs, and the fixed M05 service and terminal fixtures. M05 includes owned service control, an offline image build, and bounded container and native macOS terminals. M06 adds an optional macOS desktop for the same daemon, accepted within the recorded macOS fixture scope. M07 adds opt-in capture-only diagnostics to the ordinary desktop. The isolated [Desktop Proof](scripts/README.md#m07-isolated-desktop-proof-operator-only) exercises local speech, exact review, and opt-in cloud transcription. Reasoning models and Pi/MCP/SSH integration have not started.
+Local, human-supervised developer assistant for **macOS**. Accepted work covers authenticated daemon lifecycle, project/Git questions, durable history, approved Docker and pytest jobs, and the fixed M05 service and terminal fixtures. M05 includes owned service control, an offline image build, and bounded container and native macOS terminals. M06 adds an optional macOS desktop for the same daemon, accepted within the recorded macOS fixture scope. M07 adds local hold-to-talk speech and spoken completion alerts to ordinary Desktop. The isolated [Desktop Proof](scripts/README.md#m07-isolated-desktop-proof-operator-only) additionally exercises opt-in cloud speech. Reasoning models and Pi/MCP/SSH integration have not started.
 
 Docker is the backend for explicitly declared application jobs, not a replacement for the native Jeff daemon or permission to containerize development checks. Linux Jeff client/runtime compatibility is out of scope. [Source map](src/README.md), [CLI contract and uncertainty guidance](src/jeff/interfaces/README.md), [test map](tests/README.md).
 
@@ -42,8 +42,11 @@ server or read its credentials. See the [startup and backup guide](src/jeff/boot
 ## macOS desktop (M06)
 
 Install the optional desktop extra (`python -m pip install -e '.[desktop]'`) on
-macOS 14 or later, then run `jeff desktop`. The workspace opens without starting
-the daemon. **Console**, **Jobs**, and **Inbox** are separate tabs; project and
+macOS 14 or later. In the local checkout, explicitly build the ad-hoc signed app with
+`.venv/bin/python -m scripts.build_m07_mic_check --jeff-desktop` (requires Xcode Command
+Line Tools). Then run `jeff desktop` to open that `Jeff.app` without starting the daemon.
+The app is tied to this checkout and its Python framework; installed wheels do not include
+it. The CLI does not compile it on launch. **Console**, **Jobs**, and **Inbox** are separate tabs; project and
 connection controls stay visible. Choose the registered project folder, start Jeff explicitly from
 the window or CLI if needed, and use **Refresh connection** and **What branch am I on?**. The result
 shows the project and request IDs. The console uses the same installation
@@ -76,13 +79,33 @@ Jeff’s existing startup pipe without saving it. **Settings…** has session qu
 mode under **General** and a no-audio shortcut test under **Voice**. The default is **Control+Shift+Space**;
 apply another chord or reset it in Settings. The test temporarily registers
 only that chord without opening the mic. In **Console**, **Arm hold to talk** is
-available after connecting to a selected project. It requires existing macOS
-microphone authorization for this desktop process; it never requests permission.
-Hold the selected shortcut to capture and release to stop. All input is discarded.
+available after connecting to a selected project and granting microphone access to **Jeff**.
+In **Settings → Voice → Microphone diagnostics**, click **Request microphone access** if
+macOS has not decided yet. This does not arm the mic. To ask **“What branch am I on?”**,
+arm it separately, hold the shortcut while speaking, and release. Jeff closes the mic before
+sending the in-memory clip to local Ollama (`127.0.0.1:11434`, model `lfm3-audio:2b-mlx-bf16`).
+The verified branch answer is displayed and spoken locally; **No playback** keeps it text-only.
+**Stop speaking** or a fresh hold interrupts playback. Settings offers session-only voice choice,
+optional local previews while held (off by default), and opt-in spoken completion alerts while
+disarmed. Quiet mode suppresses those alerts. Alerts do not open the mic or acknowledge the inbox.
+“Which ones failed?” reads only the selected reviewed job's saved result. “Run the tests” shows a
+preview; go to **Jobs** to request a proposal, then review, approve, and start separately. Ordinary
+Desktop does not use cloud speech or save the input clip or transcript.
 Hiding the console, losing the daemon connection, or quitting disarms capture.
+Under **Settings → Voice → Speaker diagnostics**, **Refresh output** shows the current macOS
+speaker route. `jeff voice devices --json` and `jeff voice diagnose` report the default input
+and output without starting Jeff, prompting, recording, or playing audio. CLI microphone
+permission is for the CLI process, not Jeff.app; check the app’s own Settings for its grant.
+A reported speaker does not guarantee volume or audible playback. `jeff voice configure` opens
+Jeff.app on Voice settings; `jeff voice voices --json` lists the pinned model's supported voices
+without contacting Ollama. `jeff listen --push-to-talk` opens Jeff.app disarmed, not a terminal
+recorder. Launch commands open a new instance for the selected installation; close an existing
+Jeff.app first if you want to reuse its shortcut.
 Daemon and
-execution configuration are managed outside the desktop. The menu bar uses the monochrome Jeff
-speech-bubble icon. If the tray is available, closing the window hides it;
+execution configuration are managed outside the desktop. The menu bar uses Jeff’s speech-bubble
+icon when the mic is off and a microphone icon while capture starts, runs, or remains unconfirmed.
+Its read-only **Microphone** row shows **Off**, **Starting**, **Capturing**, or
+**Cleanup unconfirmed**. It does not arm capture. If the tray is available, closing the window hides it;
 reopen it from the tray. Without the tray, the window's controls remain
 available and closing it exits only the desktop. Quitting the desktop never
 stops the daemon. See the [desktop module map](src/jeff/interfaces/desktop/README.md).

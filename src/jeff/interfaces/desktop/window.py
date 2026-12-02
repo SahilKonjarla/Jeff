@@ -13,7 +13,7 @@ from uuid import UUID
 from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ignore]
 
 from jeff.application.dispatch import ProjectClient
-from jeff.application.execution import FreshExecutionClient
+from jeff.application.execution import FreshExecutionCall, FreshExecutionClient, FreshExecutionReply
 from jeff.application.execution.watch import JobNotification
 from jeff.application.projects import Failure
 from jeff.application.runtime import ControlSuccess, RuntimeControl
@@ -51,6 +51,7 @@ class ConsoleWindow:
         *,
         voice_pipeline: VoicePipeline | None = None,
         notification_read: Callable[[Path], InboxResult] | None = None,
+        spoken_notifications: bool = False,
         voice_settings: Callable[[QtWidgets.QVBoxLayout], None] = lambda _: None,
         voice_devices: VoiceDevices = UNAVAILABLE_VOICE_DEVICES,
         voice_live: VoiceLiveOptions = NO_LIVE_OPTIONS,
@@ -113,13 +114,14 @@ class ConsoleWindow:
         self.follow_logs.clicked.connect(self.open_logs)
         job_actions.addWidget(self.follow_logs)
         self.workspace.jobs.addLayout(job_actions)
+        spoken_notifications = spoken_notifications or notification_read is not None
         self.notification_poll = NotificationPoll(
             self.window,
             self.worker,
             self.session.execution,
             lambda: self.project if self.connected and self.project_id is not None else None,
             read=notification_read,
-            spoken=self._speak_notice if notification_read is not None else None,
+            spoken=self._speak_notice if spoken_notifications else None,
         )
         layout.addWidget(self.notification_poll.quiet)
         self.voice = VoiceControls(
@@ -131,8 +133,9 @@ class ConsoleWindow:
             pipeline=voice_pipeline,
             scope=self.voice_scope,
             propose=self.request_voice_pytest if self.session.voice_proposal is not None else None,
+            select_failures=self.failure_lookup if self.session.voice_review is not None else None,
             quiet=self.notification_poll.quiet.isChecked,
-            spoken_notifications=notification_read is not None,
+            spoken_notifications=spoken_notifications,
             live=voice_live,
         )
         self.voice.spoken.toggled.connect(self.notification_poll.reset)
@@ -155,6 +158,7 @@ class ConsoleWindow:
             configure_voice,
             register_shortcut=voice_devices.register,
         )
+        self.voice.microphone_activity_changed.connect(self.lifecycle.update_microphone_activity)
         layout.addLayout(self.lifecycle.row)
         self.stale = QtWidgets.QLabel(
             "Stale — these results were not refreshed on this connection."
@@ -548,14 +552,27 @@ def open_console(
     start_runtime: Callable[[str], ControlSuccess | Failure],
     *,
     voice_devices: VoiceDevices = UNAVAILABLE_VOICE_DEVICES,
+    voice_settings: Callable[[QtWidgets.QVBoxLayout], None] = lambda _: None,
+    voice_pipeline: VoicePipeline | None = None,
+    voice_live: VoiceLiveOptions = NO_LIVE_OPTIONS,
+    voice_review: Callable[[FreshExecutionCall, UUID], FreshExecutionReply] | None = None,
+    configure_voice: bool = False,
 ) -> int:
     """Run the optional console without starting or stopping the daemon implicitly."""
-    app = QtWidgets.QApplication(["jeff desktop"])
+    app = QtWidgets.QApplication(["Jeff"])
     app.setWindowIcon(jeff_icon("app"))
     console = ConsoleWindow(
-        ConsoleSession(client, control, execution), start_runtime, voice_devices=voice_devices
+        ConsoleSession(client, control, execution, voice_review=voice_review),
+        start_runtime,
+        voice_devices=voice_devices,
+        voice_settings=voice_settings,
+        voice_pipeline=voice_pipeline,
+        voice_live=voice_live,
+        spoken_notifications=voice_pipeline is not None,
     )
     console.window.show()
+    if configure_voice:
+        QtCore.QTimer.singleShot(0, console.lifecycle.open_voice_settings)
     try:
         return int(app.exec())
     finally:

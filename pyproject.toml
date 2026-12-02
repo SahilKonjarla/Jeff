@@ -36,7 +36,7 @@ include = ["jeff*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-"jeff.interfaces.desktop" = ["jeff-app.svg", "jeff-tray.svg"]
+"jeff.interfaces.desktop" = ["jeff-app.svg", "jeff-tray.svg", "jeff-tray-mic.svg"]
 "jeff.infrastructure.runtime_execution" = [
     "jeff-job-guard-linux-arm64", "jeff-job-guard-linux-amd64",
     "pty_guest_candidate.py.guest", "pty_fixture.py.guest", "pty_child.guest",

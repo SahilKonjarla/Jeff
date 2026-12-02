@@ -153,17 +153,20 @@ def test_test_preview_rejects_spoken_authority_or_compound_requests(text: str) -
     assert not rig.tasks and not rig.requests and not rig.spoken
 
 
-def test_failure_followup_uses_the_selected_job_reader_without_proposal() -> None:
+@pytest.mark.parametrize("from_window", [False, True])
+def test_failure_followup_uses_the_selected_job_reader_without_proposal(from_window: bool) -> None:
     rig = Rig()
     rig.transcript = "Which ones failed?"
     worker = Mock(spec=Executor)
     worker.submit.side_effect = rig.submit
     lookup = Mock(return_value="1 failed and 1 passed.")
     select = Mock(return_value=lookup)
-    rig.pipeline = VoicePipeline(worker, rig.recognize, rig.ask, rig.speak, select_failures=select)
+    rig.pipeline = VoicePipeline(
+        worker, rig.recognize, rig.ask, rig.speak, select_failures=None if from_window else select
+    )
     rig.release_audio()
     rig.run_next()
-    rig.pipeline.poll(rig.scope)
+    rig.pipeline.poll(rig.scope, select_failures=select if from_window else None)
     select.assert_called_once_with(rig.scope)
     lookup.assert_not_called()
     rig.run_next()

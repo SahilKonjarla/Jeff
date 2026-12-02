@@ -60,7 +60,7 @@ class FakeCapture:
 
 
 class Rig:
-    def __init__(self, app: "QApplication", window: "QWidget") -> None:
+    def __init__(self, app: "QApplication", window: "QWidget", *, proof: bool = True) -> None:
         from jeff.interfaces.desktop.voice_controls import VoiceControls
 
         self.app, self.window = app, window
@@ -102,7 +102,7 @@ class Rig:
             wall=lambda: self.now,
             pipeline=self.pipeline,
             scope=lambda: self.scope,
-            propose=self.propose,
+            propose=self.propose if proof else None,
             quiet=lambda: self.quiet,
             spoken_notifications=True,
             live=VoiceLiveOptions(VoicePreview(self.preview_worker, Mock(), Mock()), self.cue),
@@ -142,6 +142,52 @@ def rig(monkeypatch: pytest.MonkeyPatch) -> Iterator[Rig]:
         current.voice.dispose()
         window.close()
         app.processEvents()
+
+
+def test_bundled_permission_requires_explicit_click_and_never_arms(rig: Rig) -> None:
+    widgets = pytest.importorskip("PySide6.QtWidgets")
+    from jeff.application.voice_diagnostics import AudioDeviceStatus, AudioRoute
+    from jeff.bootstrap.desktop_voice import desktop_device_settings
+    from jeff.infrastructure.mac_audio import (
+        DefaultInputStatus,
+        MicrophoneDiagnostics,
+        MicrophonePermission,
+    )
+
+    request = Mock(return_value=True)
+    read = Mock(
+        return_value=MicrophoneDiagnostics(
+            MicrophonePermission.NOT_DETERMINED, DefaultInputStatus.AVAILABLE, "Fixture mic"
+        )
+    )
+    output = Mock(return_value=AudioRoute(AudioDeviceStatus.AVAILABLE, "Built-in speakers"))
+    add_settings = desktop_device_settings(request, read, output)
+    page = widgets.QWidget(rig.window)
+    add_settings(widgets.QVBoxLayout(page))
+    groups = {group.title(): group for group in page.findChildren(widgets.QGroupBox)}
+    speakers = groups["Speaker diagnostics"]
+    label = speakers.findChild(widgets.QLabel)
+    assert label.text() == "System Default output: Built-in speakers"
+    output.return_value = AudioRoute(AudioDeviceStatus.AVAILABLE, "Headphones")
+    speakers.findChild(widgets.QPushButton).click()
+    assert label.text() == "System Default output: Headphones"
+    assert output.call_count == 2
+    button = groups["Microphone diagnostics"].findChild(widgets.QPushButton)
+    assert button.text() == "Request microphone access" and button.isEnabled()
+    request.assert_not_called()
+    button.click()
+    button.click()
+    request.assert_called_once_with()
+    assert not button.isEnabled()
+    assert not rig.registered and not rig.capture.calls
+
+    reopened = widgets.QWidget(rig.window)
+    read.return_value = MicrophoneDiagnostics(
+        MicrophonePermission.DENIED, DefaultInputStatus.AVAILABLE, "Fixture mic"
+    )
+    add_settings(widgets.QVBoxLayout(reopened))
+    assert not reopened.findChild(widgets.QPushButton).isEnabled()
+    assert "System Settings" in reopened.findChild(widgets.QLabel).text()
 
 
 def test_tone_finishes_before_capture_and_early_release_never_opens(rig: Rig) -> None:
@@ -210,12 +256,17 @@ def test_stop_speaking_keeps_answer_and_does_not_open_mic(rig: Rig) -> None:
 
 
 def test_arm_registers_without_opening_and_tracks_release(rig: Rig) -> None:
+    from jeff.interfaces.desktop.voice_controls import MicrophoneActivity
+
+    seen: list[MicrophoneActivity] = []
+    rig.voice.microphone_activity_changed.connect(seen.append)
+    assert rig.voice.microphone_activity is MicrophoneActivity.OFF
     rig.voice.arm_button.click()
     assert rig.registered == []
     rig.voice.set_ready(True)
     rig.voice.arm_button.click()
     assert rig.registered == [DEFAULT_SHORTCUT]
-    assert rig.capture.calls == 0
+    assert rig.capture.calls == 0 and not seen
     rig.edge(True)
     rig.app.processEvents()
     assert "STARTING" in rig.voice.status.text()
@@ -225,6 +276,32 @@ def test_arm_registers_without_opening_and_tracks_release(rig: Rig) -> None:
     rig.app.processEvents()
     assert not rig.capture.capture_may_be_open
     assert "Mic OFF" in rig.voice.status.text()
+    assert seen == [
+        MicrophoneActivity.STARTING,
+        MicrophoneActivity.CAPTURING,
+        MicrophoneActivity.OFF,
+    ]
+
+
+@pytest.mark.parametrize("event", [CaptureEvent.NO_SPEECH, CaptureEvent.OWNERSHIP_LOST])
+def test_capture_stops_in_menu_status_while_key_is_still_held(
+    rig: Rig, event: CaptureEvent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jeff.interfaces.desktop.voice_controls import MicrophoneActivity
+
+    rig.start()
+    assert rig.voice.microphone_activity is MicrophoneActivity.STARTING
+    rig.voice.poll()
+    assert rig.voice.microphone_activity is MicrophoneActivity.CAPTURING
+
+    def stop_capture() -> CaptureEvent:
+        rig.capture.capture_may_be_open = False
+        return event
+
+    monkeypatch.setattr(rig.capture, "poll", stop_capture)
+    rig.voice.poll()
+    assert rig.voice.microphone_activity is MicrophoneActivity.OFF
+    assert not rig.capture.capture_may_be_open
 
 
 @pytest.mark.parametrize("cause", ["hide", "disconnect", "quit", "clock gap"])
@@ -347,6 +424,27 @@ def test_voice_test_request_shows_preview_but_sends_no_proposal(rig: Rig) -> Non
     rig.worker.submit.assert_called_once()
 
 
+def test_ordinary_voice_test_preview_never_submits_a_proposal(rig: Rig) -> None:
+    ordinary = Rig(rig.app, rig.window, proof=False)
+    try:
+        recognized: Future[str] = Future()
+        ordinary.worker.submit.return_value = recognized
+        ordinary.start()
+        ordinary.capture.released_audio = (48_000, b"\x01\x00")
+        ordinary.edge(False)
+        ordinary.app.processEvents()
+        recognized.set_result("Run the tests.")
+        ordinary.voice.poll()
+        ordinary.voice.set_proposal_available(True)
+        assert "No proposal was sent" in ordinary.voice.answer.text()
+        assert "Request pytest run in the Jobs tab" in ordinary.voice.answer.text()
+        assert ordinary.voice.proposal_button.isHidden()
+        ordinary.propose.assert_not_called()
+        ordinary.worker.submit.assert_called_once()
+    finally:
+        ordinary.voice.dispose()
+
+
 def test_request_button_consumes_current_voice_intent_once(rig: Rig) -> None:
     recognized: Future[str] = Future()
     rig.worker.submit.return_value = recognized
@@ -435,7 +533,11 @@ def test_spoken_notification_drops_ineligible_delivery(rig: Rig, block: str) -> 
 
 
 def test_unconfirmed_closure_is_not_off_and_blocks_rearm(rig: Rig) -> None:
+    from jeff.interfaces.desktop.voice_controls import MicrophoneActivity
+
     rig.start()
+    seen: list[MicrophoneActivity] = []
+    rig.voice.microphone_activity_changed.connect(seen.append)
     rig.capture.fail_close = True
     rig.edge(False)
     rig.app.processEvents()
@@ -443,6 +545,13 @@ def test_unconfirmed_closure_is_not_off_and_blocks_rearm(rig: Rig) -> None:
     assert "Mic OFF" not in rig.voice.status.text()
     assert not rig.voice.arm_button.isEnabled()
     assert rig.closed == 1
+    assert seen == [MicrophoneActivity.CLEANUP_UNCONFIRMED]
+    assert rig.voice.microphone_activity is MicrophoneActivity.CLEANUP_UNCONFIRMED
+
+    rig.capture.fail_close = False
+    rig.voice.disarm()
+    assert seen[-1] is MicrophoneActivity.OFF
+    assert not rig.voice.arm_button.isEnabled()
 
 
 def test_permission_and_shortcut_conflict_never_open_input(rig: Rig) -> None:

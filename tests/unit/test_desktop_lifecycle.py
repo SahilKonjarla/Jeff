@@ -3,6 +3,7 @@
 import os
 import subprocess
 from collections.abc import Callable
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -23,6 +24,88 @@ def test_startup_pipe_uses_explicit_password_not_environment(
     with _startup_stdin(None) as pipe:
         assert pipe == subprocess.DEVNULL
     assert os.environ["JEFF_POSTGRES_PASSWORD"] == "synthetic-cli-value"
+
+
+def test_menu_bar_mirrors_microphone_activity_without_an_action(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    widgets = pytest.importorskip("PySide6.QtWidgets")
+    from jeff.interfaces.desktop import lifecycle
+    from jeff.interfaces.desktop.voice_controls import MicrophoneActivity
+
+    app = widgets.QApplication.instance() or widgets.QApplication([])
+    window = widgets.QWidget()
+    tray = Mock()
+    tray.isSystemTrayAvailable.return_value = True
+    icon = lifecycle.jeff_icon("tray-mic")
+    assert not icon.isNull() and icon.isMask()
+    icons = Mock(side_effect=lambda variant: variant)
+    monkeypatch.setattr(lifecycle, "jeff_icon", icons)
+    controls = lifecycle.DesktopControls(
+        window, tray, widgets.QCheckBox("Quiet", window), None, Mock(), Mock(), Mock()
+    )
+    try:
+        assert controls.menu_mic is not None and not controls.menu_mic.isEnabled()
+        assert controls.menu_mic.text() == "Microphone: Off"
+        tray.setIcon.assert_called_with("tray")
+        for activity in (
+            MicrophoneActivity.STARTING,
+            MicrophoneActivity.CAPTURING,
+            MicrophoneActivity.CLEANUP_UNCONFIRMED,
+            MicrophoneActivity.OFF,
+        ):
+            controls.update_microphone_activity(activity)
+            expected = f"Microphone: {activity.value}"
+            assert controls.menu_mic.text() == expected
+            tray.setToolTip.assert_called_with(f"Jeff · {expected}")
+            icon_name = "tray" if activity is MicrophoneActivity.OFF else "tray-mic"
+            tray.setIcon.assert_called_with(icon_name)
+    finally:
+        controls.quitting = True
+        window.close()
+        app.processEvents()
+
+
+def test_open_voice_settings_selects_voice_without_registration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    widgets = pytest.importorskip("PySide6.QtWidgets")
+    from jeff.interfaces.desktop.lifecycle import DesktopControls
+
+    app = widgets.QApplication.instance() or widgets.QApplication([])
+    window = widgets.QWidget()
+    tray = Mock()
+    tray.isSystemTrayAvailable.return_value = False
+    before, register = Mock(), Mock()
+    controls = DesktopControls(
+        window,
+        tray,
+        widgets.QCheckBox("Quiet", window),
+        None,
+        Mock(),
+        Mock(),
+        Mock(),
+        before_settings=before,
+        register_shortcut=register,
+    )
+    seen: list[str] = []
+
+    def fake_exec(dialog: Any) -> int:
+        tabs = dialog.findChild(widgets.QTabWidget)
+        seen.append(tabs.tabText(tabs.currentIndex()))
+        return 0
+
+    monkeypatch.setattr(widgets.QDialog, "exec", fake_exec)
+    try:
+        controls.open_voice_settings()
+        assert seen == ["Voice"]
+        before.assert_called_once_with()
+        register.assert_not_called()
+    finally:
+        window.close()
+        app.processEvents()
 
 
 def test_window_lifecycle_requires_explicit_action(monkeypatch: pytest.MonkeyPatch) -> None:
