@@ -85,6 +85,32 @@ class Rig:
         self.pipeline.release(self.close)
 
 
+def test_stream_reports_speaking_only_after_output_starts() -> None:
+    rig = Rig()
+    worker = Mock(spec=Executor)
+    worker.submit.side_effect = rig.submit
+    stream = Mock(spec=["started", "done", "stop"])
+    stream.started = False
+    stream.done.return_value = False
+    play = Mock(return_value=stream)
+    rig.pipeline = VoicePipeline(worker, rig.recognize, rig.ask, stream_speak=play)
+    rig.release_audio()
+    for _ in range(2):
+        rig.run_next()
+        rig.pipeline.poll(rig.scope)
+    play.assert_called_once_with("The current branch is main.")
+    assert rig.pipeline.state is VoiceState.SYNTHESIZING
+    rig.pipeline.poll(rig.scope)
+    assert rig.pipeline.state is VoiceState.SYNTHESIZING
+    stream.started = True
+    rig.pipeline.poll(rig.scope)
+    assert rig.pipeline.state is VoiceState.SPEAKING
+    rig.pipeline.stop_speaking()
+    stream.stop.assert_called_once()
+    assert rig.pipeline.state is VoiceState.OFF
+    assert rig.pipeline.answer_for(rig.scope) == "The current branch is main."
+
+
 def test_release_then_recognize_then_dispatch_then_speak() -> None:
     rig = Rig()
     rig.release_audio()

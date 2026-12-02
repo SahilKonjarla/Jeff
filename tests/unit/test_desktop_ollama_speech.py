@@ -50,6 +50,40 @@ def test_mismatched_model_prevents_audio_submission(monkeypatch: pytest.MonkeyPa
     assert request.call_args.args[1] == "/api/tags"
 
 
+def test_requested_voice_and_pcm_stream_are_forwarded(monkeypatch: pytest.MonkeyPatch) -> None:
+    ollama = OllamaSpeech()
+    verified = Mock(return_value=0)
+    request = Mock(return_value=b"")
+    monkeypatch.setattr(ollama, "_verified_model", verified)
+    monkeypatch.setattr(ollama, "_request", request)
+    emit = Mock()
+    with pytest.raises(SpeechUnavailable, match="voice"):
+        ollama.stream_speech("A reply.", "unreviewed-voice", emit)
+    request.assert_not_called()
+    ollama.stream_speech("A reply.", "female-british-english", emit)
+    assert json.loads(request.call_args.args[2])["voice"] == "female-british-english"
+    assert json.loads(request.call_args.args[2])["response_format"] == "pcm"
+    assert request.call_args.kwargs["emit"] is emit
+
+
+def test_stream_emits_incremental_parts_without_buffering_response() -> None:
+    ollama = OllamaSpeech()
+    response = Mock()
+    emitted: list[bytes] = []
+
+    def read(_size: int) -> bytes:
+        if not emitted:
+            return b"\x01"
+        if len(emitted) == 1:
+            return b"\x00"
+        return b""
+
+    response.read1.side_effect = read
+    ollama._deliver_pcm(response, 0, 8, emitted.append)
+    assert emitted == [b"\x01", b"\x00"]
+    response.read.assert_not_called()
+
+
 def test_speech_pcm_is_wrapped_without_a_file(monkeypatch: pytest.MonkeyPatch) -> None:
     ollama = OllamaSpeech()
     request = Mock(side_effect=[fixture_model(), b"\x04\x00\x03\x00"])

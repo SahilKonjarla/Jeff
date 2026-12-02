@@ -5,9 +5,29 @@ microphone capture when the operator interrupts speech.
 """
 
 import ctypes as c
+import math
+import struct
 import sys
 
 from .mac_audio import _framework
+from .ollama_speech import pcm_wav
+
+
+def play_activation_tone() -> "MacSpeechPlayback":
+    """Play a short soft cue entirely in memory, before the microphone opens."""
+    rate, samples, edge = 24_000, 1_440, 144
+    pcm = struct.pack(
+        f"<{samples}h",
+        *(
+            int(
+                2_000
+                * math.sin(2 * math.pi * 620 * i / rate)
+                * min(1.0, i / edge, (samples - 1 - i) / edge)
+            )
+            for i in range(samples)
+        ),
+    )
+    return MacSpeechPlayback(pcm_wav(pcm, rate))
 
 
 class MacSpeechPlayback:

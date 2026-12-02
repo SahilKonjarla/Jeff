@@ -122,6 +122,10 @@ class MicrophoneCapture:
         self._discard_pcm()
         return released
 
+    def preview_audio(self) -> tuple[int, bytes] | None:
+        queue = self._pcm_queue
+        return queue.preview_audio() if queue is not None else None
+
     def take_audio(self) -> tuple[int, bytes] | None:
         """Take the buffered utterance once, after a confirmed normal release only."""
         result, self._released_audio = self._released_audio, None
@@ -425,6 +429,13 @@ class _AudioQueue:
             if self._api.AudioQueueEnqueueBuffer(queue, buffer, 0, None):
                 self._enqueue_failed = True
                 self._accepting = False
+
+    def preview_audio(self) -> tuple[int, bytes] | None:
+        """Copy at most four seconds for a local preview while the stream is active."""
+        with self._lock:
+            if self._accepting and self._pcm and not (self._pcm_invalid or self._enqueue_failed):
+                return self._rate, bytes(self._pcm[: 8 * self._rate])
+            return None
 
     def take_audio(self) -> tuple[int, bytes] | None:
         with self._lock:

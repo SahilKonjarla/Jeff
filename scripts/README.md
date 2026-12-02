@@ -81,10 +81,17 @@ For the Phase 2 speech proof, rebuild this local bundle and append `--local-spee
 both path arguments. Have the exact `lfm3-audio:2b-mlx-bf16` model installed and Ollama
 running locally. Use a trusted local Ollama instance and disconnect off-host networking
 for the offline walkthrough. With the console armed, ask **“What branch am I on?”** and
-release. The proof sends only the released utterance to Ollama on loopback and speaks the
-verified branch reply from memory. **No playback** under **Settings → Voice** still
+release. By default the proof sends the released utterance to Ollama on loopback. If
+**Preview recognition locally while holding** is enabled, it may also send up to three
+bounded, cumulative WAV previews to that local service. These previews are not a
+continuous server-side audio stream and never reach the dispatcher or a cloud provider.
+The proof streams bounded PCM for the verified branch reply as it arrives. In **Settings →
+Voice**, choose an installed Ollama voice or turn off **Play an activation tone**. The tone
+finishes before capture starts, and releasing during the cue leaves the mic off.
+**No playback** under **Settings → Voice** still
 shows Jeff’s answer in the console. It does not display the transcript. **Disarm** reports cancellation when it stops
-pending speech or playback; a fresh hold can interrupt playback. **“Run the tests”**
+pending speech or playback; **Stop speaking** cancels synthesis or output without disarming
+or clearing the answer. A fresh hold can also interrupt playback. **“Run the tests”**
 shows the interpreted request, selected project, and pytest profile in memory. If guarded
 execution is ready for the synthetic fixture, **Request proposal** asks the same daemon for
 one proposal, then **Jobs** shows the returned exact Docker manifest. With separate
@@ -92,8 +99,8 @@ operator approval for one fixture run, use **Review proposal** to approve or den
 digest. Approval does not start a job: click **Start approved run** and confirm separately.
 Once the job completes, hold again and ask **“Which ones failed?”** to hear the saved counts
 and bounded test names for that selected job. The Console labels the transcription source.
-**Show timings** expands the current transcription, lookup, and synthesis durations; the
-probe does not write them to disk.
+**Show timings** expands the available transcription and lookup timings. The probe does
+not write them to disk.
 Voice never approves or starts anything, and
 Jeff does not read tracebacks or report excerpts aloud. The app does not pull models or
 retry in the cloud. **Allow OpenAI transcription fallback** in **Settings → Voice** is

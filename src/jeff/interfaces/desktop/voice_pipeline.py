@@ -125,6 +125,11 @@ class Playback(Protocol):
         ...
 
 
+class StreamingPlayer(Playback, Protocol):
+    @property
+    def started(self) -> bool: ...
+
+
 class VoiceState(Enum):
     OFF = "off"
     CAPTURING = "capturing"
@@ -167,6 +172,7 @@ class VoicePipeline:
         select_failures: Callable[[VoiceScope], Callable[[], str | None] | None] | None = None,
         measure: bool = False,
         scoped_recognize: ScopedRecognizer | None = None,
+        stream_speak: Callable[[str], StreamingPlayer] | None = None,
         clock: Callable[[], float] = monotonic,
     ) -> None:
         self._worker, self._recognize, self._ask, self._speak = worker, recognize, ask, speak
@@ -177,6 +183,8 @@ class VoicePipeline:
         self._select_failures = select_failures
         self._measure, self._clock = measure, clock
         self._scoped_recognize = scoped_recognize
+        self._stream_speak = stream_speak
+        self._stream: StreamingPlayer | None = None
         self._recognition_request: RecognitionRequest | None = None
         self._transcribed: tuple[VoiceScope, bool] | None = None
         self._stage_timer: _StageTimer | None = None
@@ -239,13 +247,16 @@ class VoicePipeline:
         if (
             self.state not in (VoiceState.OFF, VoiceState.FAILED)
             or not self.can_start
-            or (synthesize is None)
+            or (synthesize is None and self._stream_speak is None)
         ):
             return False
         self._future = None
         self._scope = scope
         self.notification_active = True
-        self._submit(VoiceState.SYNTHESIZING, synthesize, message)
+        if self._stream_speak is not None:
+            self._start_stream(message)
+        elif synthesize is not None:
+            self._submit(VoiceState.SYNTHESIZING, synthesize, message)
         return self.notification_active
 
     def begin(self, scope: VoiceScope, sample_rate: int) -> bool:
@@ -307,17 +318,22 @@ class VoicePipeline:
         if self._scope is not None and self._scope != scope:
             self.cancel()
             return
-        if self._playback is not None and self.state is VoiceState.SPEAKING:
+        if self._playback is not None and self.state in (
+            VoiceState.SPEAKING,
+            VoiceState.SYNTHESIZING,
+        ):
             try:
                 if silent:
-                    self._playback.stop()
-                    self._playback = None
-                    self._reset(VoiceState.OFF)
+                    self.stop_speaking()
                 elif self._playback.done():
-                    self._playback = None
+                    self._playback = self._stream = None
                     self._reset(VoiceState.OFF)
+                elif self._stream is not None and self._stream.started:
+                    self.state = VoiceState.SPEAKING
             except Exception:
-                self.cancel()
+                self.stop_speaking()
+                if self.state is not VoiceState.CLEANUP_UNCONFIRMED:
+                    self._reset(VoiceState.FAILED)
             return
         future = self._future
         if future is None or not future.done():
@@ -376,12 +392,34 @@ class VoicePipeline:
                 self._start_playback(lambda: self._play_bytes(result))
             else:
                 self._reset(VoiceState.FAILED)
+        elif isinstance(result, str) and self._stream_speak is not None:
+            self._start_stream(result)
         elif isinstance(result, str) and self._synthesize is not None:
             self._submit(VoiceState.SYNTHESIZING, self._synthesize, result)
         elif isinstance(result, str) and self._speak is not None:
             self._start_playback(lambda: self._speak_text(result))
         else:
             self._reset(VoiceState.FAILED)
+
+    def _start_stream(self, text: str) -> None:
+        assert self._stream_speak is not None
+        try:
+            self._stream = self._stream_speak(text)
+            self._playback = self._stream
+        except Exception:
+            self._reset(VoiceState.FAILED)
+        else:
+            self.state = VoiceState.SYNTHESIZING
+
+    @property
+    def speech_pending(self) -> bool:
+        return self.state in (VoiceState.SPEAKING, VoiceState.SYNTHESIZING)
+
+    def stop_speaking(self) -> None:
+        """Stop output and pending synthesis, but keep the scoped text answer."""
+        if not self.speech_pending:
+            return
+        self._finish_voice_work()
 
     def _play_bytes(self, audio: bytes) -> Playback:
         assert self._play is not None
@@ -402,6 +440,9 @@ class VoicePipeline:
     def cancel(self) -> None:
         """Drop pending speech work; the caller owns stopping the microphone."""
         self.clear_answer()
+        self._finish_voice_work()
+
+    def _finish_voice_work(self) -> None:
         self._stage_timer = None
         if self._future is not None:
             if self._future.cancel():
@@ -414,7 +455,7 @@ class VoicePipeline:
             except Exception:
                 self._reset(VoiceState.CLEANUP_UNCONFIRMED)
                 return
-            self._playback = None
+            self._playback = self._stream = None
         if self.state is not VoiceState.CLEANUP_UNCONFIRMED:
             self._reset(VoiceState.OFF)
 

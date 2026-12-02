@@ -37,6 +37,7 @@ from .session import (
 )
 from .voice_controls import UNAVAILABLE_VOICE_DEVICES, VoiceControls, VoiceDevices
 from .voice_pipeline import VoicePipeline, VoiceScope, VoiceTestIntent, spoken_test_failures
+from .voice_preview import NO_LIVE_OPTIONS, VoiceLiveOptions
 from .workspace import Workspace
 
 
@@ -52,6 +53,7 @@ class ConsoleWindow:
         notification_read: Callable[[Path], InboxResult] | None = None,
         voice_settings: Callable[[QtWidgets.QVBoxLayout], None] = lambda _: None,
         voice_devices: VoiceDevices = UNAVAILABLE_VOICE_DEVICES,
+        voice_live: VoiceLiveOptions = NO_LIVE_OPTIONS,
     ) -> None:
         self.session = session
         self.daemon_stopped = False
@@ -131,6 +133,7 @@ class ConsoleWindow:
             propose=self.request_voice_pytest if self.session.voice_proposal is not None else None,
             quiet=self.notification_poll.quiet.isChecked,
             spoken_notifications=notification_read is not None,
+            live=voice_live,
         )
         self.voice.spoken.toggled.connect(self.notification_poll.reset)
         self.notification_poll.quiet.toggled.connect(self.voice.mute_notification_if_needed)

@@ -23,9 +23,12 @@ from jeff.application.voice_shortcut import (
 
 from .inbox import InboxResult
 from .session import PYTEST_INPUTS, PYTEST_PROFILE
-from .voice_pipeline import VoicePipeline, VoiceScope, VoiceState, VoiceTestIntent
+from .voice_pipeline import Playback, VoicePipeline, VoiceScope, VoiceState, VoiceTestIntent
+from .voice_preview import NO_LIVE_OPTIONS, VoiceLiveOptions
 
 _EVENT_GAP_SECONDS = 2.0
+_POLL_INTERVAL_MS = 100
+_CUE_INTERVAL_MS = 15
 
 
 class Capture(Protocol):
@@ -41,6 +44,8 @@ class Capture(Protocol):
     def shutdown(self) -> CaptureEvent | None: ...
 
     def take_audio(self) -> tuple[int, bytes] | None: ...
+
+    def preview_audio(self) -> tuple[int, bytes] | None: ...
 
 
 def unavailable_input() -> str:
@@ -79,6 +84,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         propose: Callable[[VoiceTestIntent], bool] | None = None,
         quiet: Callable[[], bool] = lambda: False,
         spoken_notifications: bool = False,
+        live: VoiceLiveOptions = NO_LIVE_OPTIONS,
     ) -> None:
         super().__init__(window)
         self._window, self._shortcut, self._register = window, shortcut, register
@@ -88,6 +94,9 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         self._propose = propose
         self._quiet = quiet
         self._spoken_available = spoken_notifications
+        self._live = live
+        self._cue: Playback | None = None
+        self._cue_deadline = 0.0
         self._proposal_available = False
         self._hold_scope: VoiceScope | None = None
         self._key_held = False
@@ -112,8 +121,24 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         row.addWidget(self.status, 1)
         row.addWidget(self.arm_button)
         row.addWidget(self.disarm_button)
+        self.stop_speech = QtWidgets.QPushButton("Stop speaking")
+        self.stop_speech.hide()
+        self.stop_speech.clicked.connect(self._stop_speaking)
+        row.addWidget(self.stop_speech)
         self.silent = QtWidgets.QCheckBox("No playback", self)
         self.silent.hide()
+        self.preview_enabled = QtWidgets.QCheckBox(
+            "Preview recognition locally while holding", self
+        )
+        self.preview_enabled.hide()
+        self.cue_enabled = QtWidgets.QCheckBox("Play an activation tone", self)
+        self.cue_enabled.hide()
+        self.cue_enabled.setChecked(live.play_cue is not None)
+        self.preview_line = QtWidgets.QLabel()
+        self.preview_line.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.preview_line.setWordWrap(True)
+        self.preview_line.hide()
+        layout.addWidget(self.preview_line)
         self.source = QtWidgets.QLabel()
         self.source.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.source.setWordWrap(True)
@@ -146,7 +171,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         self.arm_button.clicked.connect(self.arm)
         self.disarm_button.clicked.connect(self._operator_disarm)
         self._timer = QtCore.QTimer(self)
-        self._timer.setInterval(100)
+        self._timer.setInterval(_POLL_INTERVAL_MS)
         self._timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
         self._timer.timeout.connect(self.poll)
         window.installEventFilter(self)
@@ -161,7 +186,12 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
             return
         options = QtWidgets.QGroupBox("Voice output and notifications")
         rows = QtWidgets.QVBoxLayout(options)
-        for selection, available in ((self.silent, True), (self.spoken, self._spoken_available)):
+        for selection, available in (
+            (self.silent, True),
+            (self.spoken, self._spoken_available),
+            (self.preview_enabled, self._live.preview is not None),
+            (self.cue_enabled, self._live.play_cue is not None),
+        ):
             if available:
                 toggle = QtWidgets.QCheckBox(selection.text())
                 toggle.setChecked(selection.isChecked())
@@ -245,8 +275,9 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         self._key_held = pressed
         pipeline = self._pipeline
         if pressed and pipeline is not None:
-            if pipeline.state is VoiceState.SPEAKING:
-                pipeline.cancel()
+            if pipeline.speech_pending:
+                pipeline.stop_speaking()
+                self._sync_stop_speaking()
                 if pipeline.state is VoiceState.CLEANUP_UNCONFIRMED:
                     self._render_speech(pipeline.state)
                     return
@@ -255,9 +286,79 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
             self._hold_scope = self._scope()
             if self._hold_scope is None:
                 return
+        if pressed and self._begin_cue():
+            return
+        if not pressed and self._cue is not None and not self._stop_cue():
+            self.disarm()
+            return
         self._drive(capture.press if pressed else capture.release)
         if not pressed:
+            self._clear_preview()
             self._handoff(capture)
+
+    def _begin_cue(self) -> bool:
+        play = self._live.play_cue
+        if play is None or not self.cue_enabled.isChecked() or self.silent.isChecked():
+            return False
+        try:
+            self._cue = play()
+        except Exception:
+            self.disarm("Activation tone unavailable. No microphone opened.")
+        else:
+            self._cue_deadline = self._clock() + 0.5
+            self._timer.setInterval(_CUE_INTERVAL_MS)
+            self.status.setText("Mic OFF · Activation tone…")
+        return True
+
+    def _stop_cue(self) -> bool:
+        self._timer.setInterval(_POLL_INTERVAL_MS)
+        if self._cue is not None:
+            try:
+                self._cue.stop()
+            except Exception:
+                self._blocked = True
+                return False
+            self._cue = None
+        return True
+
+    def _poll_cue(self, capture: Capture) -> bool:
+        cue = self._cue
+        if cue is None:
+            return False
+        try:
+            if self._clock() >= self._cue_deadline:
+                self.disarm("Activation tone exceeded its deadline. No microphone opened.")
+            elif cue.done():
+                self._cue = None
+                self._timer.setInterval(_POLL_INTERVAL_MS)
+                if self._key_held and self._hold_scope == self._scope():
+                    self._drive(capture.press)
+        except Exception:
+            self.disarm("Activation tone failed. No microphone opened.")
+        return True
+
+    def _clear_preview(self) -> None:
+        preview = self._live.preview
+        if preview is not None:
+            preview.clear()
+        self.preview_line.clear()
+        self.preview_line.hide()
+
+    def _poll_preview(self, capture: Capture) -> None:
+        preview, scope = self._live.preview, self._scope()
+        if (
+            preview is None
+            or not self.preview_enabled.isChecked()
+            or not capture.capture_may_be_open
+            or scope is None
+            or scope != self._hold_scope
+            or self._blocked
+        ):
+            self._clear_preview()
+            return
+        preview.poll(scope, capture.preview_audio())
+        self.preview_line.setText(f"Local preview: {preview.text}" if preview.text else "")
+        self.preview_line.setVisible(bool(preview.text))
 
     def _handoff(self, capture: Capture) -> None:
         pipeline = self._pipeline
@@ -287,6 +388,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         if pipeline.notify(scope, f"A watched job has finished. Result: {outcome}."):
             self._last_poll, self._last_wall = self._clock(), self._wall()
             self._timer.start()
+            self._sync_stop_speaking()
 
     def _may_speak_notification(self) -> bool:
         return (
@@ -311,6 +413,23 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
             self._timer.stop()
             if pipeline.state is VoiceState.CLEANUP_UNCONFIRMED:
                 self._render_speech(pipeline.state)
+            self._sync_stop_speaking()
+
+    def _sync_stop_speaking(self) -> None:
+        self.stop_speech.setVisible(self._pipeline is not None and self._pipeline.speech_pending)
+
+    def _stop_speaking(self) -> None:
+        pipeline = self._pipeline
+        if pipeline is not None and pipeline.speech_pending:
+            was_alert = pipeline.notification_active
+            pipeline.stop_speaking()
+            if pipeline.state is VoiceState.CLEANUP_UNCONFIRMED:
+                self._render_speech(pipeline.state)
+            elif was_alert:
+                self._timer.stop()
+            else:
+                self.status.setText("Mic OFF · Speech stopped.")
+            self._sync_stop_speaking()
 
     def poll(self) -> None:
         pipeline = self._pipeline
@@ -323,10 +442,14 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
                     self._timer.stop()
                     if pipeline.state is VoiceState.CLEANUP_UNCONFIRMED:
                         self._render_speech(pipeline.state)
+            self._sync_stop_speaking()
             return
         capture = self._capture
         if self._registration is not None and capture is not None and self._check_loop():
+            if self._poll_cue(capture):
+                return
             self._drive(capture.poll, checking_running=True)
+            self._poll_preview(capture)
             pipeline = self._pipeline
             if self._registration is not None and pipeline is not None:
                 before = pipeline.state
@@ -334,6 +457,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
                 if pipeline.state is not before:
                     self._render_speech(pipeline.state)
                 self._render_answer()
+                self._sync_stop_speaking()
 
     def set_proposal_available(self, available: bool) -> None:
         self._proposal_available = available
@@ -467,6 +591,8 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         self._awaiting_running = False
         self._hold_scope = None
         self._key_held = False
+        self._stop_cue()
+        self._clear_preview()
         if self._pipeline is not None:
             self._pipeline.cancel()
             self._render_answer()
@@ -494,6 +620,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         else:
             self.status.setText(f"Mic OFF · {reason}")
         self._sync()
+        self._sync_stop_speaking()
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
         if watched is self._window:
@@ -504,7 +631,9 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         return False
 
     def _disarm_if_capturing(self) -> None:
-        if self._capture is not None and self._capture.capture_may_be_open:
+        if self._cue is not None or (
+            self._capture is not None and self._capture.capture_may_be_open
+        ):
             self.disarm("Focus changed during capture. Arm again to use the mic.")
 
     def _app_state(self, state: QtCore.Qt.ApplicationState) -> None:

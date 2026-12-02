@@ -11,6 +11,7 @@ import socket
 import threading
 import uuid
 import wave
+from collections.abc import Callable
 
 from jeff.application.speech_fallback import LocalEngineFailure
 
@@ -18,6 +19,13 @@ MODEL = "lfm3-audio:2b-mlx-bf16"
 MODEL_DIGEST = "d950f68bfdd86a242d0dfe323e0663648e4e60ee6e32f19d0f2e94f2c772c332"
 _TIMEOUT = 20.0
 _MAX_SPEECH = 2_000_000
+SPEECH_VOICES = (
+    ("Default", "default"),
+    ("American English · Female", "female-american-english"),
+    ("American English · Male", "male-american-english"),
+    ("British English · Female", "female-british-english"),
+    ("British English · Male", "male-british-english"),
+)
 
 
 class SpeechUnavailable(OSError):
@@ -52,7 +60,14 @@ class OllamaSpeech:
                     pass
 
     def _request(
-        self, generation: int, path: str, body: bytes | None, content_type: str, cap: int
+        self,
+        generation: int,
+        path: str,
+        body: bytes | None,
+        content_type: str,
+        cap: int,
+        *,
+        emit: Callable[[bytes], None] | None = None,
     ) -> bytes:
         connection = http.client.HTTPConnection("127.0.0.1", 11434, timeout=_TIMEOUT)
         try:
@@ -80,6 +95,9 @@ class OllamaSpeech:
                     raise LocalEngineFailure("Local Ollama engine failed")
                 if response.status != 200:
                     raise SpeechUnavailable(f"Local Ollama returned HTTP {response.status}")
+                if emit is not None:
+                    self._deliver_pcm(response, generation, cap, emit)
+                    return b""
                 data = response.read(cap + 1)
             with self._lock:
                 if generation != self._generation:
@@ -91,6 +109,28 @@ class OllamaSpeech:
             with self._lock:
                 self._socket = None
             connection.close()
+
+    def _deliver_pcm(
+        self,
+        response: http.client.HTTPResponse,
+        generation: int,
+        cap: int,
+        emit: Callable[[bytes], None],
+    ) -> None:
+        total = 0
+        while True:
+            with self._lock:
+                if generation != self._generation:
+                    raise SpeechUnavailable("Speech request cancelled")
+            chunk = response.read1(min(8192, cap - total + 1))
+            if not chunk:
+                if not total or total % 2:
+                    raise SpeechUnavailable("Invalid local speech stream")
+                return
+            total += len(chunk)
+            if total > cap:
+                raise SpeechUnavailable("Local Ollama response exceeded its limit")
+            emit(chunk)
 
     def _verified_model(self) -> int:
         with self._lock:
@@ -132,6 +172,17 @@ class OllamaSpeech:
         if not isinstance(text, str) or len(text) > 256:
             raise SpeechUnavailable("Invalid local transcript")
         return text
+
+    def stream_speech(self, text: str, voice: str, emit: Callable[[bytes], None]) -> None:
+        if not 0 < len(text) <= 512 or voice not in {value for _, value in SPEECH_VOICES}:
+            raise SpeechUnavailable("Invalid speech output text or voice")
+        generation = self._verified_model()
+        body = json.dumps(
+            {"model": MODEL, "input": text, "voice": voice, "response_format": "pcm"}
+        ).encode()
+        self._request(
+            generation, "/v1/audio/speech", body, "application/json", _MAX_SPEECH, emit=emit
+        )
 
     def synthesize(self, text: str) -> bytes:
         if not 0 < len(text) <= 512:

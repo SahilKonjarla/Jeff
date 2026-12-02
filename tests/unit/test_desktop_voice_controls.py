@@ -18,6 +18,7 @@ from jeff.application.voice_capture import CaptureEvent
 from jeff.application.voice_shortcut import DEFAULT_SHORTCUT, HotkeyUnavailable, Shortcut
 from jeff.interfaces.desktop.inbox import InboxResult
 from jeff.interfaces.desktop.voice_pipeline import VoicePipeline, VoiceScope
+from jeff.interfaces.desktop.voice_preview import VoiceLiveOptions, VoicePreview
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication, QWidget  # type: ignore[import-not-found,unused-ignore]
@@ -28,6 +29,7 @@ class FakeCapture:
     calls = 0
     fail_close = False
     released_audio: tuple[int, bytes] | None = None
+    preview: tuple[int, bytes] | None = None
 
     def press(self) -> CaptureEvent:
         self.calls += 1
@@ -42,6 +44,9 @@ class FakeCapture:
 
     def poll(self) -> CaptureEvent | None:
         return None
+
+    def preview_audio(self) -> tuple[int, bytes] | None:
+        return self.preview
 
     def take_audio(self) -> tuple[int, bytes] | None:
         audio, self.released_audio = self.released_audio, None
@@ -67,6 +72,10 @@ class Rig:
         self.worker = Mock(spec=Executor)
         self.worker.submit.return_value = Future[str]()
         self.scoped_recognize = Mock()
+        self.preview_worker = Mock(spec=Executor)
+        self.preview_worker.submit.return_value = Future[str]()
+        self.cue = Mock()
+        self.cue.return_value.done.return_value = False
         self.pipeline = VoicePipeline(
             self.worker,
             Mock(),
@@ -96,7 +105,9 @@ class Rig:
             propose=self.propose,
             quiet=lambda: self.quiet,
             spoken_notifications=True,
+            live=VoiceLiveOptions(VoicePreview(self.preview_worker, Mock(), Mock()), self.cue),
         )
+        self.voice.cue_enabled.setChecked(False)
 
     def register(self, shortcut: Shortcut, edge: Callable[[bool], None]) -> "Rig":
         if self.conflict:
@@ -131,6 +142,71 @@ def rig(monkeypatch: pytest.MonkeyPatch) -> Iterator[Rig]:
         current.voice.dispose()
         window.close()
         app.processEvents()
+
+
+def test_tone_finishes_before_capture_and_early_release_never_opens(rig: Rig) -> None:
+    rig.voice.cue_enabled.setChecked(True)
+    rig.voice.set_ready(True)
+    rig.voice.arm_button.click()
+    rig.edge(True)
+    rig.app.processEvents()
+    assert not rig.capture.capture_may_be_open
+    rig.cue.assert_called_once()
+    rig.edge(False)
+    rig.app.processEvents()
+    rig.cue.return_value.stop.assert_called_once()
+    assert rig.capture.calls == 0
+    rig.edge(True)
+    rig.app.processEvents()
+    rig.cue.return_value.done.return_value = True
+    rig.voice.poll()
+    assert rig.capture.capture_may_be_open and rig.capture.calls == 1
+
+
+def test_no_playback_skips_activation_tone(rig: Rig) -> None:
+    rig.voice.cue_enabled.setChecked(True)
+    rig.voice.silent.setChecked(True)
+    rig.start()
+    rig.cue.assert_not_called()
+
+
+def test_local_preview_while_held_never_dispatches_and_clears_on_release(rig: Rig) -> None:
+    rig.voice.preview_enabled.setChecked(True)
+    preview: Future[str] = Future()
+    rig.preview_worker.submit.return_value = preview
+    rig.start()
+    rig.capture.preview = (24_000, bytes(48_000))
+    rig.voice.poll()
+    rig.preview_worker.submit.assert_called_once()
+    rig.worker.submit.assert_not_called()
+    preview.set_result("run the tests")
+    rig.voice.poll()
+    assert "Local preview: run the tests" == rig.voice.preview_line.text()
+    assert not rig.voice.proposal_button.isVisible()
+    rig.edge(False)
+    rig.app.processEvents()
+    assert not rig.voice.preview_line.text()
+    rig.worker.submit.assert_not_called()
+
+
+def test_stop_speaking_keeps_answer_and_does_not_open_mic(rig: Rig) -> None:
+    recognize: Future[str] = Future()
+    answer: Future[str] = Future()
+    synthesize: Future[bytes] = Future()
+    rig.worker.submit.side_effect = [recognize, answer, synthesize]
+    rig.start()
+    rig.capture.released_audio = (48_000, b"\x01\x00")
+    rig.edge(False)
+    rig.app.processEvents()
+    recognize.set_result("What branch am I on?")
+    rig.voice.poll()
+    answer.set_result("The current branch is main.")
+    rig.voice.poll()
+    rig.voice.stop_speech.click()
+    assert synthesize.cancelled()
+    assert rig.voice.answer.text() == "Jeff: The current branch is main."
+    assert "Speech stopped" in rig.voice.status.text()
+    assert not rig.capture.capture_may_be_open and rig.capture.calls == 1
 
 
 def test_arm_registers_without_opening_and_tracks_release(rig: Rig) -> None:

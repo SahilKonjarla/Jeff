@@ -86,17 +86,37 @@ def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
         create_runtime_controller,
     )
     from jeff.bootstrap.runtime.clients import fresh_for_instance
-    from jeff.infrastructure.mac_speech_playback import MacSpeechPlayback
-    from jeff.infrastructure.ollama_speech import OllamaSpeech
+    from jeff.infrastructure.mac_pcm_output import MacPCMOutput
+    from jeff.infrastructure.mac_speech_playback import play_activation_tone
+    from jeff.infrastructure.ollama_speech import SPEECH_VOICES, OllamaSpeech
+    from jeff.infrastructure.streaming_speech import StreamingPlayback
     from jeff.interfaces.desktop.inbox import InboxResult, request_inbox
     from jeff.interfaces.desktop.session import ConsoleSession
     from jeff.interfaces.desktop.voice_pipeline import VoicePipeline, spoken_branch
+    from jeff.interfaces.desktop.voice_preview import (
+        NO_LIVE_OPTIONS,
+        VoiceLiveOptions,
+        VoicePreview,
+    )
     from jeff.interfaces.desktop.window import ConsoleWindow
 
     # Keep daemon Start and general execution out of the proof. The only job mutations
     # go through the existing explicit review and Start controls for the synthetic fixture.
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jeff-proof-speech")
-    ollama = OllamaSpeech()
+    preview_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jeff-proof-preview")
+    playback_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jeff-proof-playback")
+    ollama, preview_ollama, speaker = OllamaSpeech(), OllamaSpeech(), OllamaSpeech()
+    voice = "default"
+
+    def stream_reply(text: str) -> StreamingPlayback:
+        selected = voice
+        return StreamingPlayback(
+            playback_worker,
+            lambda emit: speaker.stream_speech(text, selected, emit),
+            speaker.cancel,
+            MacPCMOutput(),
+        )
+
     root = Path(__file__).resolve().parent.parent
     fixture = root / "examples" / "sandbox-project"
     if speech_enabled and cloud_transport is None:
@@ -109,8 +129,7 @@ def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
             worker,
             ollama.transcribe,
             lambda scope: spoken_branch(create_project_client(), scope),
-            synthesize=ollama.synthesize,
-            play=MacSpeechPlayback,
+            stream_speak=stream_reply,
             cancel_work=ollama.cancel,
             preview_test_intent=True,
             select_failures=lambda scope: console.failure_lookup(scope),
@@ -145,6 +164,23 @@ def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
 
     def add_proof_voice_settings(layout: QtWidgets.QVBoxLayout) -> None:
         if speech_enabled:
+            choice = QtWidgets.QComboBox()
+            choice.setAccessibleName("Ollama speech voice")
+            choice.addItems([label for label, _ in SPEECH_VOICES])
+            choice.setCurrentIndex(
+                next(i for i, (_, value) in enumerate(SPEECH_VOICES) if value == voice)
+            )
+            output = QtWidgets.QGroupBox("Ollama speech voice")
+            output_layout = QtWidgets.QVBoxLayout(output)
+            output_layout.addWidget(choice)
+            layout.addWidget(output)
+
+            def select_voice(index: int) -> None:
+                nonlocal voice
+                if 0 <= index < len(SPEECH_VOICES):
+                    voice = SPEECH_VOICES[index][1]
+
+            choice.currentIndexChanged.connect(select_voice)
             routing = QtWidgets.QGroupBox("Speech routing")
             routes = QtWidgets.QVBoxLayout(routing)
             modes = (SpeechMode.STANDARD, SpeechMode.LOCAL_ONLY, SpeechMode.OFFLINE)
@@ -218,6 +254,14 @@ def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
         notification_read=read_fixture_notifications if speech_enabled else None,
         voice_settings=add_proof_voice_settings,
         voice_devices=desktop_voice_devices(retain_audio=speech_enabled),
+        voice_live=(
+            VoiceLiveOptions(
+                VoicePreview(preview_worker, preview_ollama.transcribe, preview_ollama.cancel),
+                play_activation_tone,
+            )
+            if speech_enabled
+            else NO_LIVE_OPTIONS
+        ),
     )
     console.window.setWindowTitle("Jeff Desktop Proof — isolated M07 check")
     console.window.show()
@@ -225,4 +269,5 @@ def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
         return int(app.exec())
     finally:
         console.dispose()
-        worker.shutdown(wait=False, cancel_futures=True)
+        for executor in (worker, preview_worker, playback_worker):
+            executor.shutdown(wait=False, cancel_futures=True)
