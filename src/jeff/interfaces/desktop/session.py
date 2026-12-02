@@ -1,4 +1,8 @@
-"""Desktop requests using the same application contracts as the CLI."""
+"""Desktop requests using the same application contracts as the CLI.
+
+The proof can bind requests to its verified daemon without giving the voice
+pipeline an approval or Start client.
+"""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -10,6 +14,7 @@ from jeff.application.dispatch import ProjectCall, ProjectClient
 from jeff.application.execution import (
     FreshExecutionCall,
     FreshExecutionClient,
+    FreshExecutionReply,
     FreshExecutionView,
 )
 from jeff.application.execution.pytest_report import PYTEST_RUNNER_ARGV
@@ -19,6 +24,7 @@ from jeff.application.runtime import ControlFault, RuntimeControl, control_failu
 from jeff.domain.execution import AuthorityState
 
 from .inbox import request_inbox
+from .voice_pipeline import VoiceScope
 
 PYTEST_PROFILE = "pytest"
 PYTEST_INPUTS = ("service.py", "test_service.py")
@@ -63,6 +69,8 @@ class ConsoleSession:
     client: Callable[[], ProjectClient]
     control: Callable[[], RuntimeControl]
     execution: Callable[[], FreshExecutionClient] | None = None
+    voice_proposal: Callable[[FreshExecutionCall, UUID], FreshExecutionReply] | None = None
+    voice_review: Callable[[FreshExecutionCall, UUID], FreshExecutionReply] | None = None
 
     def observe(
         self,
@@ -89,7 +97,9 @@ class ConsoleSession:
         ready = data.application_ready and "ask.branch" in data.available_operations
         suffix = "" if ready else " — Git questions are not ready"
         can_propose = (
-            ready and self.execution is not None and "execution.v1" in data.available_operations
+            ready
+            and (self.execution is not None or self.voice_proposal is not None)
+            and "execution.v1" in data.available_operations
         )
         daemon = data.identity.instance_id
         message = f"Authenticated daemon: {daemon}{suffix}"
@@ -122,9 +132,14 @@ class ConsoleSession:
             return Observation(False, "Could not refresh the selected project. Refresh again.")
         return Observation(True, message, can_propose, daemon, project_id)
 
-    def propose_pytest(self, directory: Path) -> ProjectAnswer:
+    def propose_pytest(
+        self, directory: Path, *, voice_scope: VoiceScope | None = None
+    ) -> ProjectAnswer:
         """Request review of the fixed fixture inputs; never approve or launch."""
-        if self.execution is None:
+        if voice_scope is not None:
+            if self.voice_proposal is None or directory != voice_scope.directory:
+                return ProjectAnswer("The voice proposal scope is unavailable.")
+        elif self.execution is None:
             return ProjectAnswer("Guarded execution is unavailable.")
         request_id = uuid4()
         call = FreshExecutionCall(
@@ -146,7 +161,12 @@ class ConsoleSession:
             )
 
         try:
-            reply = self.execution().fresh(call)
+            if voice_scope is not None:
+                assert self.voice_proposal is not None
+                reply = self.voice_proposal(call, voice_scope.daemon_id)
+            else:
+                assert self.execution is not None
+                reply = self.execution().fresh(call)
         except ControlFault as error:
             failure = control_failure(error.code)
             return ProjectAnswer(f"{failure.error.message}\n\nRequest ID: {request_id}", True)
@@ -158,6 +178,16 @@ class ConsoleSession:
             refusal = reply.error.error
             if refusal.code in {"request_outcome_unknown", "execution_unconfirmed"}:
                 return uncertain()
+            if (
+                voice_scope is not None
+                and refusal.code == "runtime_ownership_unconfirmed"
+                and reply.identity is not None
+                and reply.identity != voice_scope.daemon_id
+            ):
+                return ProjectAnswer(
+                    "The daemon changed before the request. No proposal was sent.",
+                    refresh_needed=True,
+                )
             return ProjectAnswer(f"{refusal.message}\n\nRequest ID: {request_id}")
         view = reply.view
         if (
@@ -165,6 +195,12 @@ class ConsoleSession:
             or view.state != AuthorityState.PENDING
             or reply.identity is None
             or view.claim_state is not None
+        ):
+            return uncertain()
+        if voice_scope is not None and (
+            reply.identity != voice_scope.daemon_id
+            or view.project_id != voice_scope.project_id
+            or view.canonical_root != voice_scope.directory
         ):
             return uncertain()
         return ProjectAnswer(
@@ -175,10 +211,19 @@ class ConsoleSession:
             review=PendingReview(view, reply.identity),
         )
 
+    def _fresh_for_review(self, call: FreshExecutionCall, daemon_id: UUID) -> FreshExecutionReply:
+        if self.execution is not None:
+            return self.execution().fresh(call)
+        if self.voice_review is None:
+            raise ValueError("No client available for this review")
+        return self.voice_review(call, daemon_id)
+
     def decide(self, review: PendingReview, decision: ReviewDecision) -> ProjectAnswer:
         """Submit the immutable displayed review once through the daemon's decision gate."""
         view = review.view
-        if self.execution is None or view.state != AuthorityState.PENDING:
+        if (
+            self.execution is None and self.voice_review is None
+        ) or view.state != AuthorityState.PENDING:
             return ProjectAnswer("There is no pending review to decide.")
         call = FreshExecutionCall(
             operation=decision,
@@ -198,7 +243,7 @@ class ConsoleSession:
             )
 
         try:
-            reply = self.execution().fresh(call)
+            reply = self._fresh_for_review(call, review.daemon_id)
         except ControlFault as error:
             failure = control_failure(error.code)
             return ProjectAnswer(f"{failure.error.message}\n\n{reference}", True)
@@ -232,7 +277,9 @@ class ConsoleSession:
     def start_run(self, target: PendingReview) -> ProjectAnswer:
         """Submit Start once; a claim is not evidence of a running container."""
         view = target.view
-        if self.execution is None or view.state != AuthorityState.APPROVED:
+        if (
+            self.execution is None and self.voice_review is None
+        ) or view.state != AuthorityState.APPROVED:
             return ProjectAnswer("There is no confirmed approval to start.")
         call = FreshExecutionCall(
             operation="start",
@@ -249,7 +296,7 @@ class ConsoleSession:
             proposal_uncertain=True,
         )
         try:
-            reply = self.execution().fresh(call)
+            reply = self._fresh_for_review(call, target.daemon_id)
         except (ControlFault, OSError):
             return unknown
         if reply.request_id != call.request_id or reply.operation != "start":
@@ -281,7 +328,7 @@ class ConsoleSession:
         """Read durable facts and any saved pytest report; never issue a mutation."""
         view = target.view
         reference = f"Approval ID: {view.approval_id}\nJob ID: {view.job_id}"
-        if self.execution is None:
+        if self.execution is None and self.voice_review is None:
             return ProjectAnswer("Guarded execution inspection is unavailable.")
         call = FreshExecutionCall(
             operation="show",
@@ -290,8 +337,7 @@ class ConsoleSession:
             approval_id=view.approval_id,
         )
         try:
-            client = self.execution()
-            state = client.fresh(call)
+            state = self._fresh_for_review(call, target.daemon_id)
         except (ControlFault, OSError):
             return ProjectAnswer(f"Could not inspect the job.\n\n{reference}", True)
         if state.error is not None:
@@ -334,13 +380,14 @@ class ConsoleSession:
             facts.append(f"Saved report not available (payload: {completion.payload_state}).")
             return ProjectAnswer("\n".join(facts))
         try:
-            results = client.fresh(
+            results = self._fresh_for_review(
                 FreshExecutionCall(
                     operation="tests.results",
                     directory=view.canonical_root,
                     request_id=uuid4(),
                     job_id=view.job_id,
-                )
+                ),
+                target.daemon_id,
             )
         except (ControlFault, OSError):
             facts.append("Could not read the saved pytest report.")

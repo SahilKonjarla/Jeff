@@ -19,6 +19,7 @@ from jeff.application.projects import ErrorData, Failure
 from jeff.domain.projects import Project
 
 _LIMIT = 32768
+_MAX_CENSUS_PROCESSES = 1024
 _MAX_LISTENERS = 64
 _ADDRESS = re.compile(rb"127\.0\.0\.1:([0-9]{1,5})")
 # Apple's bundled lsof does not support the optional device-cache flag (-D).
@@ -175,7 +176,7 @@ def _query_cwd(pid: int, deadline: float) -> Path:
 
 def _process_candidates(data: bytes, root: Path) -> tuple[dict[int, Path], int]:
     rows = _records(data)
-    if len(rows) % 2 or len(rows) > 1024:
+    if len(rows) % 2 or len(rows) > 2 * _MAX_CENSUS_PROCESSES:
         raise _Unconfirmed
     candidates: dict[int, Path] = {}
     seen: set[int] = set()

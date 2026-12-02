@@ -1,12 +1,17 @@
-"""Exercise the desktop client boundary without starting a daemon or Git."""
+"""Exercise the desktop client boundary without starting a daemon or Git.
 
+Test voice's expected-daemon binding separately from normal desktop requests,
+while requiring the same immutable approval digest and explicit Start.
+"""
+
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event, get_ident
 from time import monotonic, sleep
 from typing import Literal
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -30,8 +35,32 @@ from jeff.application.runtime import (
     RuntimeIdentityData,
 )
 from jeff.domain.execution import AuthorityState
+from jeff.infrastructure.runtime_ipc.project_client import RuntimeProjectClient, fresh_for_instance
 from jeff.interfaces.desktop.review import review_summary
 from jeff.interfaces.desktop.session import ConsoleSession
+from jeff.interfaces.desktop.voice_pipeline import VoiceScope, spoken_test_failures
+
+
+def test_scoped_proposal_refuses_replacement_daemon_before_send(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = RuntimeProjectClient(Mock())
+    connection = Mock()
+    connection.identity.instance_id = uuid4()
+    monkeypatch.setattr(client, "_connect", lambda _: nullcontext(connection))
+    exchange = Mock(side_effect=AssertionError("must not send to the replacement"))
+    monkeypatch.setattr(client, "_exchange", exchange)
+    scope = VoiceScope(tmp_path, uuid4(), uuid4())
+
+    def propose(call: FreshExecutionCall, expected: UUID) -> FreshExecutionReply:
+        return fresh_for_instance(client, call, expected)
+
+    result = ConsoleSession(Mock(), Mock(), voice_proposal=propose).propose_pytest(
+        tmp_path, voice_scope=scope
+    )
+    assert result.review is None and result.refresh_needed
+    assert "No proposal was sent" in result.message
+    exchange.assert_not_called()
 
 
 def test_branch_uses_daemon_dispatch_and_displays_scope(tmp_path: Path) -> None:
@@ -67,6 +96,7 @@ def test_branch_uses_daemon_dispatch_and_displays_scope(tmp_path: Path) -> None:
     assert control.mock_calls == []
 
 
+@pytest.mark.parametrize("proof", [False, True])
 @pytest.mark.parametrize(
     ("decision", "refusal_code"),
     [
@@ -81,6 +111,7 @@ def test_pytest_proposal_and_exact_decision(
     tmp_path: Path,
     decision: Literal["approve", "deny"] | None,
     refusal_code: str | None,
+    proof: bool,
 ) -> None:
     execution = Mock(spec=FreshExecutionClient)
     session = ConsoleSession(Mock(), Mock(), lambda: execution)
@@ -137,7 +168,92 @@ def test_pytest_proposal_and_exact_decision(
     assert review is not None
     assert review.view.manifest_digest in review_summary(review.view)
     assert "Target: Docker" in review_summary(review.view)
+
+    def scoped_review(call: FreshExecutionCall, instance: UUID) -> FreshExecutionReply:
+        assert instance == review.daemon_id
+        return execution.fresh(call)  # type: ignore[no-any-return]
+
+    if proof:
+        session = ConsoleSession(Mock(), Mock(), voice_review=scoped_review)
     if decision is None:
+        scope = VoiceScope(tmp_path, review.view.project_id, review.daemon_id)
+
+        def bound_propose(call: FreshExecutionCall, instance: UUID) -> FreshExecutionReply:
+            assert instance == scope.daemon_id
+            return reply(call).model_copy(
+                update={
+                    "identity": scope.daemon_id,
+                    "view": review.view,
+                }
+            )
+
+        voice = ConsoleSession(Mock(), Mock(), voice_proposal=bound_propose)
+        assert voice.propose_pytest(tmp_path, voice_scope=scope).review is not None
+        changed = VoiceScope(tmp_path, uuid4(), review.daemon_id)
+        result = voice.propose_pytest(tmp_path, voice_scope=changed)
+        assert result.proposal_uncertain and result.review is None
+        if proof:
+
+            def results(call: FreshExecutionCall) -> FreshExecutionReply:
+                assert call.operation == "tests.results" and call.job_id == review.view.job_id
+                return FreshExecutionReply.model_validate(
+                    {
+                        "request_id": call.request_id,
+                        "operation": call.operation,
+                        "identity": scope.daemon_id,
+                        "ok": True,
+                        "view": review.view.model_copy(
+                            update={
+                                "state": AuthorityState.CONSUMED,
+                                "claim_state": "finished",
+                            }
+                        ),
+                        "completion_state": "recorded",
+                        "completion": {
+                            "disposition": "completed",
+                            "outcome": {"exit_code": 1, "cleanup_verified": True},
+                            "output_facts": {
+                                "policy": "guarded_output_v1",
+                                "retention_limit": 1,
+                                "retained_bytes": 0,
+                                "stdout_source_bytes": 0,
+                                "stderr_source_bytes": 0,
+                                "stdout_eof": True,
+                                "stderr_eof": True,
+                                "aborted": False,
+                                "truncated": False,
+                                "guard_reason": "none",
+                            },
+                            "payload_state": "retained",
+                            "recorded_at_ms": 5,
+                        },
+                        "pytest_result": {
+                            "status": "available",
+                            "report": {
+                                "version": 1,
+                                "run_token": "0" * 32,
+                                "passed": 1,
+                                "failed": 1,
+                                "exit_status": 1,
+                                "failures": [
+                                    {
+                                        "node_id": (
+                                            "test_service.py::test_expected[synthetic parameter]"
+                                        ),
+                                        "path": "test_service.py",
+                                        "line": 1,
+                                        "excerpt": "never speak this",
+                                    }
+                                ],
+                            },
+                        },
+                    }
+                )
+
+            execution.fresh.side_effect = results
+            assert spoken_test_failures(scoped_review, scope, review.view) == (
+                "1 failed and 1 passed. Failed tests include test_expected."
+            )
         return
 
     expected = AuthorityState.APPROVED if decision == "approve" else AuthorityState.DENIED

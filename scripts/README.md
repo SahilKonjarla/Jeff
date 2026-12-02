@@ -1,6 +1,161 @@
 # Development scripts
 
-**Status:** M01 demo-project generation implemented. These helpers are not part of the installed Jeff runtime; production imports of `scripts`/`tests` are rejected by architecture checks.
+**Scope:** These development and proof helpers are not part of the installed Jeff runtime; production imports of `scripts`/`tests` are rejected by architecture checks.
+
+## M07 built-in microphone check (operator only)
+
+Select the MacBook’s built-in microphone in macOS Sound → Input. For the dedicated probe,
+run `.venv/bin/python -m scripts.build_m07_mic_check` from the source root, then open the
+printed `.app` path with `/usr/bin/open` or Finder. The builder signs and verifies the bundle
+locally without launching it. The bundle uses the checkout's Python framework and sources;
+it is not portable and not a production Jeff installer.
+
+If permission is `not_determined`, click **Request microphone access**. Only allow access
+if macOS names **Jeff M07 Mic Check**. Cancel if it names Terminal, Python, or another host.
+Granting access does not arm capture. If denied, the probe does not prompt again. A grant
+can be revoked separately in System Settings → Privacy & Security → Microphone.
+
+The plain `.venv/bin/python -m scripts.m07_mic_check` entry point does not request access.
+Don't grant Terminal broad microphone access as a workaround. Check that the displayed name
+is the built-in microphone before clicking **Arm one microphone check**. The utility pins
+that input for this run and does not switch to another device.
+
+Keep the probe window in front. To test speech detection rather than the original level gate,
+select **Use local Silero speech detector (16, 24, or 48 kHz)** before arming. This optional proof
+reuses the retained local runtime and verifies the detector asset; it never installs or pulls
+anything. It refuses unsupported input formats or an unavailable detector. The probe throws
+away buffered PCM on teardown. The ordinary desktop continues to use its level gate.
+
+With **Control+Shift+Space**:
+
+1. Hold briefly, speak, and wait for **Owned Audio Queue readback: running**. Release and check
+   for **released … owned queue disposed; capture OFF**.
+2. Hold quietly for five seconds and keep holding briefly. Look for **no_speech** near five seconds,
+   and confirm there is no second start while still held. Release and freshly press to confirm rearm.
+3. During a noisy hold, note whether **Activity gate triggered** appears; the level check can mistake
+   noise for speech. With Silero selected, note whether **Silero detected speech** appears
+   instead; a person speaking nearby can still trigger it. In a separate hold, speak and
+   keep holding through 30 seconds. Look for
+   **hold_limit … capture OFF**, with no restart before release.
+4. Use a separate session for stop while held. Before arming, select **Stop two seconds
+   after capture is confirmed running**. Hold the chord through **Timed stop passed** and
+   **Check ended**, then release. The probe should report confirmed queue disposal and
+   shortcut removal. Releasing early is not a pass. This avoids clicking while holding the
+   chord. Closing the window or switching apps also ends the check, but a Finder-launched
+   app has no terminal transcript; don't count an unobserved close result as verified.
+
+The single session ends at its two-minute deadline on the event loop; its clock-gap check disarms on
+resume rather than handling a late press. It is not a hard-real-time watchdog. Running readback and
+synchronous disposal describe Jeff's owned queue, not other apps' microphone use. Treat any
+unconfirmed disposal or shortcut removal as a failed check. Report only the diagnostic lines and
+observations; the probe writes no audio, performs no transcription, and starts no Jeff daemon,
+database, Docker job, or provider call.
+
+For a separately approved permission diagnosis, a freshly rebuilt Mic Check bundle supports
+`open -g -n --stdout /absolute/private/status.log "…/Jeff M07 Mic Check.app" --args --permission-status`.
+This fresh process reports only its own microphone authorization, with no Qt window, input-device
+query, or permission prompt. The running probe reports changes in its own permission readback.
+A successful system reset is not evidence that a running probe detected the change. Compare the
+reports only within an explicitly approved live test; never reset other grants.
+
+## Local Jeff desktop app (development install)
+
+In the checkout's existing `.venv`, run
+`.venv/bin/python -m scripts.build_m07_mic_check --jeff-desktop` to build and verify
+`.agent-work/temporary/Jeff.app`. The build never launches the app. It will not replace an
+existing bundle; quit and move the existing bundle aside before building a replacement.
+Rebuild when the native launcher or permission description changes; macOS may ask for
+permission again. Run `.venv/bin/jeff desktop` to pass the CLI's selected installation
+paths to the app.
+This local ad-hoc signed app is not a distributable installer. It uses a microphone permission
+identity distinct from Desktop Proof and does not arm the microphone at launch.
+
+## M07 isolated desktop proof (operator only)
+
+With the existing M06 proof daemon already running against `jeff_cli_proof_testing`, build
+with `.venv/bin/python -m scripts.build_m07_mic_check --desktop`. Launch the printed app
+path from the same proof shell, passing the existing absolute, canonical installation paths:
+
+```bash
+/usr/bin/open "/absolute/path/to/Jeff Desktop Proof.app" --args \
+  "$JEFF_DATA_DIR" "$JEFF_RUNTIME_DIR"
+```
+
+The app refuses missing paths or a data directory without the shared proof database marker.
+It uses the actual desktop console without daemon Start or a general execution client. Select
+`examples/sandbox-project`. If needed, open **Settings → Voice → Microphone diagnostics**
+and request microphone access. Allow it only when the requester is **Jeff Desktop Proof**;
+this grant is distinct from **Jeff M07 Mic Check**. Click
+**Arm hold to talk** separately, then try a short hold/release and check that hiding and reopening the
+console leaves capture disarmed. The ordinary desktop still never requests permission.
+
+For the Phase 2 speech proof, rebuild this local bundle and append `--local-speech` after
+both path arguments. Have the exact `lfm3-audio:2b-mlx-bf16` model installed and Ollama
+running locally. Use a trusted local Ollama instance and disconnect off-host networking
+for the offline walkthrough. With the console armed, ask **“What branch am I on?”** and
+release. By default the proof sends the released utterance to Ollama on loopback. If
+**Preview recognition locally while holding** is enabled, it may also send up to three
+bounded, cumulative WAV previews to that local service. These previews are not a
+continuous server-side audio stream and never reach the dispatcher or a cloud provider.
+The proof streams bounded PCM for the verified branch reply as it arrives. In **Settings →
+Voice**, choose an installed Ollama voice or turn off **Play an activation tone**. The tone
+finishes before capture starts, and releasing during the cue leaves the mic off.
+**No playback** under **Settings → Voice** still
+shows Jeff’s answer in the console. It does not display the transcript. **Disarm** reports cancellation when it stops
+pending speech or playback; **Stop speaking** cancels synthesis or output without disarming
+or clearing the answer. A fresh hold can also interrupt playback. **“Run the tests”**
+shows the interpreted request, selected project, and pytest profile in memory. If guarded
+execution is ready for the synthetic fixture, **Request proposal** asks the same daemon for
+one proposal, then **Jobs** shows the returned exact Docker manifest. With separate
+operator approval for one fixture run, use **Review proposal** to approve or deny the exact
+digest. Approval does not start a job: click **Start approved run** and confirm separately.
+Once the job completes, hold again and ask **“Which ones failed?”** to hear the saved counts
+and bounded test names for that selected job. The Console labels the transcription source.
+**Show timings** expands the available transcription and lookup timings. The probe does
+not write them to disk.
+Voice never approves or starts anything, and
+Jeff does not read tracebacks or report excerpts aloud. The app does not pull models or
+retry in the cloud. **Allow OpenAI transcription fallback** in **Settings → Voice** is
+off by default, limited to the synthetic project, and used only after an eligible local STT failure. Keep it off unless
+you explicitly want OpenAI to receive the whole released clip, including background speech.
+Speech local-only and offline modes block it. Ollama remains the default for playback.
+A newly built Desktop Proof bundle also offers a separate, default-off **Allow OpenAI playback
+fallback (AI-generated)** setting. It can send only reply text for the synthetic fixture through
+`gpt-realtime-2.1-mini` over the macOS TLS WebSocket transport. It will not switch after
+local audio has started; spoken alerts stay local. Realtime's published default
+abuse-monitoring retention is 30 days.
+
+The live native check reused the same key and returned 1.95 seconds of audio (first PCM
+at 3.23 seconds); the provider transcript matched the fixed test sentence. The operator
+also confirmed in-app fallback and **Stop speaking**. To reproduce that check, replace
+`--local-speech` with `--synthetic-playback-check`. In the sandbox, enable playback
+fallback in Standard mode and ask the branch question. Transcription stays local; one
+eligible fallback can send only the fixed test reply. Quit and relaunch without the flag
+to resume normal proof behavior. The separate standalone diagnostic saved a synthetic
+WAV for verification; ordinary proof playback does not use that diagnostic.
+
+The operator also confirmed a visible and audible reply with off-host links disconnected
+and Speech routing set to Offline. A before/after scan of 930 files in the isolated proof
+and Ollama locations found no new or removed files and no changes in proof storage. Only
+Ollama's active server log changed; its new line contained no test-phrase or payload
+marker. The log did not independently identify the speech requests. This check does not
+cover temporary files removed between snapshots, memory or swap, OS-wide telemetry,
+other Ollama configurations, or provider retention.
+
+For this proof only, put a single `OPENAI_API_KEY` assignment in the checkout’s `.env.local`
+(or `.env` if the local file lacks that key). The file must be owned by you and not readable
+by other users (`chmod 600 .env.local` for the preferred file). Do not put the key in Git or
+chat. The proof reads it only when an authorized fallback needs it; no environment variables,
+other keys, or `.env.prod` are loaded. The operator confirmed one live OpenAI fallback
+returned a branch answer. The UI polish did not rerun this cloud check.
+
+**Speak completion alerts while disarmed** under **Settings → Voice** is off by default. It reads already-watched jobs
+from the existing inbox; use `jeff watch job <job-id>` on the same proof installation if
+a watch is needed. Only new notices are eligible. Quiet mode, No playback, arming, an active
+modal, or a scope change suppresses speech, with no backlog. Spoken delivery neither
+acknowledges the inbox nor opens the mic. The operator verified this in Desktop Proof
+by watching an already-finished fixture job and checking that its notification remained
+pending after the alert, with the microphone off. No new job was needed.
 
 ## M04 pytest runner image
 

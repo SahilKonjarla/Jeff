@@ -1,18 +1,25 @@
-"""Connected macOS console; all client I/O runs outside the Qt event loop."""
+"""Connected macOS console; all client I/O runs outside the Qt event loop.
+
+Connection changes invalidate voice scope and pending review controls. The proof
+reuses the same explicit proposal, approval, and Start workflow.
+"""
 
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 
 from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ignore]
 
 from jeff.application.dispatch import ProjectClient
-from jeff.application.execution import FreshExecutionClient
+from jeff.application.execution import FreshExecutionCall, FreshExecutionClient, FreshExecutionReply
+from jeff.application.execution.watch import JobNotification
 from jeff.application.projects import Failure
 from jeff.application.runtime import ControlSuccess, RuntimeControl
 
 from .icons import jeff_icon
+from .inbox import InboxResult
 from .inbox_window import build_inbox
 from .lifecycle import DesktopControls
 from .log_follow import LogFollow
@@ -28,6 +35,9 @@ from .session import (
     PendingReview,
     ProjectAnswer,
 )
+from .voice_controls import UNAVAILABLE_VOICE_DEVICES, VoiceControls, VoiceDevices
+from .voice_pipeline import VoicePipeline, VoiceScope, VoiceTestIntent, spoken_test_failures
+from .voice_preview import NO_LIVE_OPTIONS, VoiceLiveOptions
 from .workspace import Workspace
 
 
@@ -38,6 +48,13 @@ class ConsoleWindow:
         self,
         session: ConsoleSession,
         start_runtime: Callable[[str], ControlSuccess | Failure] | None = None,
+        *,
+        voice_pipeline: VoicePipeline | None = None,
+        notification_read: Callable[[Path], InboxResult] | None = None,
+        spoken_notifications: bool = False,
+        voice_settings: Callable[[QtWidgets.QVBoxLayout], None] = lambda _: None,
+        voice_devices: VoiceDevices = UNAVAILABLE_VOICE_DEVICES,
+        voice_live: VoiceLiveOptions = NO_LIVE_OPTIONS,
     ) -> None:
         self.session = session
         self.daemon_stopped = False
@@ -97,13 +114,38 @@ class ConsoleWindow:
         self.follow_logs.clicked.connect(self.open_logs)
         job_actions.addWidget(self.follow_logs)
         self.workspace.jobs.addLayout(job_actions)
+        spoken_notifications = spoken_notifications or notification_read is not None
         self.notification_poll = NotificationPoll(
             self.window,
             self.worker,
             self.session.execution,
             lambda: self.project if self.connected and self.project_id is not None else None,
+            read=notification_read,
+            spoken=self._speak_notice if spoken_notifications else None,
         )
         layout.addWidget(self.notification_poll.quiet)
+        self.voice = VoiceControls(
+            self.window,
+            lambda: self.lifecycle.shortcut,
+            register=voice_devices.register,
+            capture=voice_devices.capture,
+            input_problem=voice_devices.input_problem,
+            pipeline=voice_pipeline,
+            scope=self.voice_scope,
+            propose=self.request_voice_pytest if self.session.voice_proposal is not None else None,
+            select_failures=self.failure_lookup if self.session.voice_review is not None else None,
+            quiet=self.notification_poll.quiet.isChecked,
+            spoken_notifications=spoken_notifications,
+            live=voice_live,
+        )
+        self.voice.spoken.toggled.connect(self.notification_poll.reset)
+        self.notification_poll.quiet.toggled.connect(self.voice.mute_notification_if_needed)
+        self.workspace.console.addWidget(self.voice)
+
+        def configure_voice(layout: QtWidgets.QVBoxLayout) -> None:
+            self.voice.add_settings(layout)
+            voice_settings(layout)
+
         self.lifecycle = DesktopControls(
             self.window,
             self.notification_poll.alerts.tray,
@@ -112,7 +154,11 @@ class ConsoleWindow:
             self.session.control,
             self.submit,
             self.choose_project,
+            lambda: self.voice.disarm("Settings opened. Arm again to use the mic."),
+            configure_voice,
+            register_shortcut=voice_devices.register,
         )
+        self.voice.microphone_activity_changed.connect(self.lifecycle.update_microphone_activity)
         layout.addLayout(self.lifecycle.row)
         self.stale = QtWidgets.QLabel(
             "Stale — these results were not refreshed on this connection."
@@ -157,6 +203,14 @@ class ConsoleWindow:
         row.addWidget(button)
         return row
 
+    def _speak_notice(self, result: InboxResult, notice: JobNotification) -> None:
+        self.voice.speak_completion(result, notice)
+
+    def voice_scope(self) -> VoiceScope | None:
+        if self.connected and self.project and self.project_id and self.daemon_id:
+            return VoiceScope(self.project, self.project_id, self.daemon_id)
+        return None
+
     def sync_buttons(self) -> None:
         idle = self.pending is None
         self.refresh.setEnabled(idle)
@@ -166,21 +220,28 @@ class ConsoleWindow:
             stopped=self.daemon_stopped,
             running=self.daemon_id is not None and not self.daemon_stopped,
         )
-        project_ready = idle and self.connected and self.project_id is not None
+        voice_ready = self.connected and self.project_id is not None
+        self.voice.set_ready(voice_ready)
+        project_ready = idle and voice_ready
+        proposal_ready = project_ready and self.can_propose and not self.proposal_uncertain
+        self.voice.set_proposal_available(
+            proposal_ready and self.session.voice_proposal is not None
+        )
         self.ask.setEnabled(project_ready)
+        has_execution = self.session.execution is not None
+        can_review = has_execution or self.session.voice_review is not None
         self.review_proposal.setEnabled(
-            project_ready and self.can_propose and self.review is not None
+            project_ready and can_review and self.can_propose and self.review is not None
         )
-        self.request_tests.setEnabled(
-            project_ready and self.can_propose and not self.proposal_uncertain
-        )
+        self.request_tests.setEnabled(proposal_ready and has_execution)
         self.start_tests.setEnabled(
             project_ready
+            and can_review
             and self.can_propose
             and self.approved_run is not None
             and not self.proposal_uncertain
         )
-        self.inspect_job.setEnabled(project_ready and self.job_target is not None)
+        self.inspect_job.setEnabled(project_ready and can_review and self.job_target is not None)
         self.follow_logs.setEnabled(
             project_ready and self.job_target is not None and self.session.execution is not None
         )
@@ -218,6 +279,7 @@ class ConsoleWindow:
 
     def mark_connection_stale(self) -> None:
         """Keep prior text labeled stale, but drop controls tied to the old connection."""
+        self.voice.set_ready(False)
         self.connected = False
         self.daemon_stopped = False
         self.daemon_id = None
@@ -256,6 +318,37 @@ class ConsoleWindow:
         if project is not None and self.ask.isEnabled():
             self.answer.setPlainText("Waiting for Jeff…")
             self.submit(lambda: self.session.branch(project))
+
+    def request_voice_pytest(self, intent: VoiceTestIntent) -> bool:
+        if (
+            self.pending is not None
+            or self.session.voice_proposal is None
+            or not self.can_propose
+            or self.proposal_uncertain
+            or self.voice_scope() != intent.scope
+        ):
+            return False
+
+        def request() -> ProjectAnswer:
+            result = self.session.propose_pytest(intent.scope.directory, voice_scope=intent.scope)
+            if result.review is not None:
+                return replace(
+                    result,
+                    message=(
+                        f"Heard: {intent.heard}\n\n{result.message}\n\n"
+                        f"{review_summary(result.review.view)}\n\n"
+                        "Use Review proposal to decide. Nothing was approved or started.\n\n"
+                        "Full Docker manifest (read-only):\n"
+                        f"{result.review.view.manifest.model_dump_json(indent=2)}"
+                    ),
+                )
+            return result
+
+        self.review = self.approved_run = None
+        self.workspace.tabs.setCurrentWidget(self.workspace.jobs_page)
+        self.job_answer.setPlainText("Requesting a proposal…")
+        self.submit(request, job=True)
+        return True
 
     def request_pytest(self) -> None:
         project = self.project
@@ -308,6 +401,20 @@ class ConsoleWindow:
             self.job_target = target
             self.job_answer.setPlainText("Submitting Start…")
             self.submit(lambda: self.session.start_run(target), job=True)
+
+    def failure_lookup(self, scope: VoiceScope) -> Callable[[], str | None] | None:
+        target = self.job_target
+        request = self.session.voice_review
+        if (
+            target is None
+            or request is None
+            or self.voice_scope() != scope
+            or target.daemon_id != scope.daemon_id
+            or target.view.project_id != scope.project_id
+            or target.view.canonical_root != scope.directory
+        ):
+            return None
+        return lambda: spoken_test_failures(request, scope, target.view)
 
     def inspect_pytest(self) -> None:
         target = self.job_target
@@ -429,6 +536,7 @@ class ConsoleWindow:
         self.connection.setText(result.message)
 
     def dispose(self) -> None:
+        self.voice.dispose()
         self.health_timer.stop()
         self.timer.stop()
         self.notification_poll.close()
@@ -442,12 +550,29 @@ def open_console(
     control: Callable[[], RuntimeControl],
     execution: Callable[[], FreshExecutionClient],
     start_runtime: Callable[[str], ControlSuccess | Failure],
+    *,
+    voice_devices: VoiceDevices = UNAVAILABLE_VOICE_DEVICES,
+    voice_settings: Callable[[QtWidgets.QVBoxLayout], None] = lambda _: None,
+    voice_pipeline: VoicePipeline | None = None,
+    voice_live: VoiceLiveOptions = NO_LIVE_OPTIONS,
+    voice_review: Callable[[FreshExecutionCall, UUID], FreshExecutionReply] | None = None,
+    configure_voice: bool = False,
 ) -> int:
     """Run the optional console without starting or stopping the daemon implicitly."""
-    app = QtWidgets.QApplication(["jeff desktop"])
+    app = QtWidgets.QApplication(["Jeff"])
     app.setWindowIcon(jeff_icon("app"))
-    console = ConsoleWindow(ConsoleSession(client, control, execution), start_runtime)
+    console = ConsoleWindow(
+        ConsoleSession(client, control, execution, voice_review=voice_review),
+        start_runtime,
+        voice_devices=voice_devices,
+        voice_settings=voice_settings,
+        voice_pipeline=voice_pipeline,
+        voice_live=voice_live,
+        spoken_notifications=voice_pipeline is not None,
+    )
     console.window.show()
+    if configure_voice:
+        QtCore.QTimer.singleShot(0, console.lifecycle.open_voice_settings)
     try:
         return int(app.exec())
     finally:
