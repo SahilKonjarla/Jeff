@@ -79,12 +79,14 @@ class MicrophoneCapture:
         clock: Callable[[], float] = monotonic,
         *,
         retain_audio: bool = False,
+        speech_activity: Callable[[], bool] | None = None,
     ) -> None:
         self._inspection = inspection if inspection is not None else _MacAudioInspection()
         if retain_audio and queue_factory is not None:
             raise ValueError("PCM handoff requires the owned macOS queue")
         self._queue_factory = queue_factory if queue_factory is not None else self._make_queue
         self._retain_audio = retain_audio
+        self._speech_activity = speech_activity
         self._pcm_queue: _AudioQueue | None = None
         self._released_audio: tuple[int, bytes] | None = None
         self._capture_id = 0
@@ -167,10 +169,14 @@ class MicrophoneCapture:
             level = queue.level_db()
             if not math.isfinite(level):
                 raise CaptureUnavailable("Invalid microphone level")
+            if self._speech_activity is None:
+                self._active_levels = self._active_levels + 1 if level >= _ACTIVITY_DB else 0
+                detected = self._active_levels >= _ACTIVITY_SAMPLES
+            else:
+                detected = self._speech_activity()
         except OSError:
             return self._input_lost()
-        self._active_levels = self._active_levels + 1 if level >= _ACTIVITY_DB else 0
-        if self._active_levels >= _ACTIVITY_SAMPLES:
+        if detected:
             event = self._control.speech_detected(self._capture_id)
         else:
             event = self._control.tick()
@@ -316,6 +322,7 @@ class _AudioQueue:
     def __init__(self, *, retain_audio: bool = False) -> None:
         self._pcm = bytearray() if retain_audio else None
         self._rate = 0
+        self.nominal_sample_rate = 0.0
         self._pcm_invalid = False
         if _stranded_queue is not None:
             raise CaptureUnavailable("Previous input queue disposal is unconfirmed")
@@ -330,12 +337,12 @@ class _AudioQueue:
 
     def prepare(self, device: InputDevice) -> None:
         rate = _MacAudioInspection().nominal_sample_rate(device.object_id)
+        self.nominal_sample_rate = rate
         if not math.isfinite(rate) or rate <= 0:
             raise CaptureUnavailable("Selected input returned an invalid nominal sample rate")
-        if self._pcm is not None:
-            if not rate.is_integer() or not 8_000 <= rate <= 192_000:
-                raise CaptureUnavailable("Unsupported nominal sample rate for speech")
-            self._rate = int(rate)
+        self._rate = int(rate) if rate.is_integer() else 0
+        if self._pcm is not None and not 8_000 <= self._rate <= 192_000:
+            raise CaptureUnavailable("Unsupported nominal sample rate for speech")
         # Mono signed packed 16-bit PCM at the selected input's nominal rate.
         fmt = _PCMFormat(rate, int.from_bytes(b"lpcm"), 12, 2, 1, 2, 1, 16, 0)
         _status(

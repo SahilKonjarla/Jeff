@@ -145,6 +145,23 @@ def test_native_callback_buffers_only_opted_in_pcm_and_ignores_stop_callbacks(
     assert queue.take_audio() is None
 
 
+def test_external_detector_replaces_level_gate_and_fails_closed() -> None:
+    rig = Rig()
+    detector = Mock(side_effect=[False, False, True, OSError("detector lost")])
+    capture = MicrophoneCapture(
+        rig.inspection, rig.allocate, lambda: rig.now, speech_activity=detector
+    )
+    assert capture.press() is CaptureEvent.OPENED
+    rig.queues[-1].marks = -10.0
+    assert capture.poll() is None
+    assert capture.poll() is None
+    assert capture.deadline == 5.0  # Loud levels no longer count as speech.
+    assert capture.poll() is None
+    assert capture.deadline == 30.0
+    assert capture.poll() is CaptureEvent.OWNERSHIP_LOST
+    assert not capture.capture_may_be_open and rig.queues[-1].close_calls == 1
+
+
 def test_permission_denial_never_allocates_queue() -> None:
     rig = Rig()
     rig.inspection.status = 2

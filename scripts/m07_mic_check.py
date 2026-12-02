@@ -17,12 +17,22 @@ from jeff.infrastructure.mac_audio import (
     MicrophonePermission,
     _MacAudioInspection,
     diagnose_microphone,
+    microphone_permission,
 )
-from jeff.infrastructure.mac_audio_capture import MicrophoneCapture, _AudioQueue
+from jeff.infrastructure.mac_audio_capture import (
+    CaptureUnavailable,
+    InputDevice,
+    MicrophoneCapture,
+    _AudioQueue,
+    _Buffer,
+)
 from jeff.infrastructure.mac_hotkey import MacHotkey
+from scripts.m07_silero_probe import SUPPORTED_RATES, BufferedSpeechActivity, load_silero
 
 SESSION_SECONDS = 120.0
 MAX_POLL_GAP_SECONDS = 2.0
+TIMED_STOP_SECONDS = 2.0
+_TIMED_STOP_REASON = "timed stop while held"
 
 
 class Capture(Protocol):
@@ -55,9 +65,11 @@ class MicCheck:
         clock: Callable[[], float] = monotonic,
         wall: Callable[[], float] = time,
         open_failure: Callable[[], str | None] = lambda: None,
+        speech_detector: bool = False,
     ) -> None:
         self._capture = capture
         self._open_failure = open_failure
+        self._speech_detector = speech_detector
         self._report = report
         self._clock, self._wall = clock, wall
         self._started: float | None = None
@@ -65,6 +77,9 @@ class MicCheck:
         self._last_poll = self._last_wall = 0.0
         self._pressed_at: float | None = None
         self._activity_reported = False
+        self._timed_stop = False
+        self._stop_at: float | None = None
+        self.timed_stop_verified = False
         self._registration: Registration | None = None
         self.cleanup_ok = True
 
@@ -72,9 +87,10 @@ class MicCheck:
     def ended(self) -> bool:
         return self._ended
 
-    def start(self, register: Callable[[], Registration]) -> None:
+    def start(self, register: Callable[[], Registration], *, timed_stop: bool = False) -> None:
         if self._started is not None or self._ended:
             return
+        self._timed_stop = timed_stop
         self._started = self._last_poll = self._clock()
         self._last_wall = self._wall()
         try:
@@ -84,6 +100,8 @@ class MicCheck:
             self.stop("registration failed")
             return
         self._report("Armed for up to 120 seconds. Hold Control+Shift+Space to capture.")
+        if timed_stop:
+            self._report("Timed stop selected. Keep holding until the probe ends the check.")
 
     def _expired(self) -> str | None:
         now, wall = self._clock(), self._wall()
@@ -109,7 +127,12 @@ class MicCheck:
                 self._pressed_at = before_press
                 self._activity_reported = False
         else:
+            was_capturing = self._pressed_at is not None
             event = self._capture.release()
+            self._observe(event)
+            if was_capturing and self._timed_stop and not self._ended:
+                self.stop("shortcut released before timed stop")
+            return
         self._observe(event)
 
     def poll(self) -> None:
@@ -119,7 +142,20 @@ class MicCheck:
             self.stop(reason)
             return
         before = self._capture.deadline
-        self._observe(self._capture.poll())
+        event = self._capture.poll()
+        self._observe(event)
+        if self._timed_stop and not self._ended:
+            if event is not None:
+                self.stop("capture ended before timed stop")
+                return
+            if self._pressed_at is not None and self._capture.capture_may_be_open:
+                now = self._clock()
+                if self._stop_at is None:
+                    self._stop_at = now + TIMED_STOP_SECONDS
+                    self._report("Timed stop in two seconds. Keep holding the shortcut.")
+                elif now >= self._stop_at:
+                    self.stop(_TIMED_STOP_REASON)
+                    return
         after = self._capture.deadline
         if (
             before is not None
@@ -128,7 +164,11 @@ class MicCheck:
             and not self._activity_reported
         ):
             self._activity_reported = True
-            self._report("Activity gate triggered; this may be speech or background noise.")
+            self._report(
+                "Silero detected speech. The 30-second hard limit still applies."
+                if self._speech_detector
+                else "Activity gate triggered; this may be speech or background noise."
+            )
 
     def _observe(self, event: CaptureEvent | None) -> None:
         if event is None:
@@ -154,6 +194,7 @@ class MicCheck:
         if self._ended:
             return
         self._ended = True
+        event = None
         try:
             event = self._capture.shutdown()
         except Exception:
@@ -170,6 +211,15 @@ class MicCheck:
                 self._report(str(error))
         if self._capture.capture_may_be_open:
             self.cleanup_ok = False
+        if self._timed_stop:
+            self.timed_stop_verified = (
+                reason == _TIMED_STOP_REASON and event is CaptureEvent.SHUTDOWN and self.cleanup_ok
+            )
+            self._report(
+                "Timed stop passed: owned queue disposed and shortcut unregistered."
+                if self.timed_stop_verified
+                else "Timed stop not verified."
+            )
         self._report(f"Check ended ({reason}). No further capture in this session.")
 
 
@@ -200,12 +250,36 @@ def _bundle_request() -> Callable[[], bool]:
     return lambda: request() == 1
 
 
+class PermissionObservation:
+    """Report changes in the active probe’s own readback, never grant or revoke access."""
+
+    def __init__(self, read: Callable[[], int], report: Callable[[str], None]) -> None:
+        self._read, self._report = read, report
+        self._previous: int | None = None
+
+    def read(self) -> int:
+        status = self._read()
+        if status != self._previous:
+            self._previous = status
+            permission = microphone_permission(lambda: status)
+            self._report(f"Active probe microphone permission: {permission.value}.")
+        return status
+
+
 class _PinnedInspection(_MacAudioInspection):
     """Refuse another physical device, even between diagnostic holds."""
 
     def __init__(self) -> None:
         self._id = super().default_input_id()
         self._uid = super().input_uid(self._id) if self._id else None
+        self._permission_observation: PermissionObservation | None = None
+
+    def observe_permission(self, report: Callable[[str], None]) -> None:
+        self._permission_observation = PermissionObservation(super().permission_status, report)
+
+    def permission_status(self) -> int:
+        observation = self._permission_observation
+        return observation.read() if observation is not None else super().permission_status()
 
     def default_input_id(self) -> int:
         current = super().default_input_id()
@@ -215,10 +289,42 @@ class _PinnedInspection(_MacAudioInspection):
 
 
 class _ObservedQueue(_AudioQueue):
-    def __init__(self, report: Callable[[str], None]) -> None:
+    def __init__(
+        self, report: Callable[[str], None], activity: BufferedSpeechActivity | None = None
+    ) -> None:
+        self._activity = activity
         super().__init__()
         self._report = report
         self._reported_running = False
+
+    def prepare(self, device: InputDevice) -> None:
+        super().prepare(device)
+        if self._activity is not None:
+            self._activity.reset()
+            if self.nominal_sample_rate not in SUPPORTED_RATES:
+                self._report(f"Silero cannot use this input rate: {self.nominal_sample_rate:g} Hz.")
+                raise CaptureUnavailable("Unsupported Silero proof input rate")
+            self._report(f"Silero input rate: {self.nominal_sample_rate:g} Hz.")
+
+    def _consume(
+        self, context: int, queue: int, buffer: int, timestamp: int, count: int, packets: int
+    ) -> None:
+        if self._activity is not None:
+            with self._lock:
+                if self._accepting:
+                    packet = c.cast(buffer, c.POINTER(_Buffer)).contents
+                    if not packet.data or packet.size > min(packet.capacity, 4096):
+                        self._activity.push(b"", 0)
+                    else:
+                        self._activity.push(c.string_at(packet.data, packet.size), self._rate)
+        super()._consume(context, queue, buffer, timestamp, count, packets)
+
+    def close(self) -> None:
+        try:
+            super().close()
+        finally:
+            if self._activity is not None:
+                self._activity.reset()
 
     def level_db(self) -> float:
         level = super().level_db()
@@ -228,10 +334,26 @@ class _ObservedQueue(_AudioQueue):
         return level
 
 
+def _permission_status_only(bundled: bool) -> int:
+    if not bundled:
+        print("The permission observer must run inside the Mic Check bundle.", file=sys.stderr)
+        return 1
+    try:
+        _bundle_request()  # Resolve the launcher's identity-specific symbol without invoking it.
+    except (OSError, AttributeError):
+        print("The Mic Check bundle launcher is not available.", file=sys.stderr)
+        return 1
+    status = microphone_permission()
+    print(f"Fresh process microphone permission: {status.value}.")
+    return int(status is MicrophonePermission.UNAVAILABLE)
+
+
 def main(*, bundled: bool = False) -> int:
     if sys.platform != "darwin":
         print("This operator check requires native macOS.", file=sys.stderr)
         return 1
+    if sys.argv[1:] == ["--permission-status"]:
+        return _permission_status_only(bundled)
     from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ignore]
 
     app = QtWidgets.QApplication(["M07 microphone check"])
@@ -268,6 +390,10 @@ def main(*, bundled: bool = False) -> int:
     layout.addWidget(output)
     request = QtWidgets.QPushButton("Request microphone access")
     layout.addWidget(request)
+    timed = QtWidgets.QCheckBox("Stop two seconds after capture is confirmed running")
+    layout.addWidget(timed)
+    silero = QtWidgets.QCheckBox("Use local Silero speech detector (16, 24, or 48 kHz)")
+    layout.addWidget(silero)
     start = QtWidgets.QPushButton("Arm one microphone check")
     stop = QtWidgets.QPushButton("Stop check")
     layout.addWidget(start)
@@ -280,8 +406,22 @@ def main(*, bundled: bool = False) -> int:
         except OSError:
             pass  # The operator can still read the in-window report.
 
-    capture = MicrophoneCapture(inspection, lambda: _ObservedQueue(report))
-    check = MicCheck(capture, report, open_failure=lambda: capture.open_failure)
+    inspection.observe_permission(report)
+
+    def new_check(activity: BufferedSpeechActivity | None = None) -> MicCheck:
+        capture = MicrophoneCapture(
+            inspection,
+            lambda: _ObservedQueue(report, activity),
+            speech_activity=activity.poll if activity else None,
+        )
+        return MicCheck(
+            capture,
+            report,
+            open_failure=lambda: capture.open_failure,
+            speech_detector=activity is not None,
+        )
+
+    check = new_check()
     timer = QtCore.QTimer(window)
     timer.setInterval(100)
     timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
@@ -319,6 +459,8 @@ def main(*, bundled: bool = False) -> int:
     def stop_check(reason: str) -> None:
         start.setEnabled(False)
         request.setEnabled(False)
+        timed.setEnabled(False)
+        silero.setEnabled(False)
         permission_timer.stop()
         timer.stop()
         check.stop(reason)
@@ -343,13 +485,23 @@ def main(*, bundled: bool = False) -> int:
         )
 
     def arm() -> None:
-        nonlocal armed
+        nonlocal armed, check
         refresh_permission()
         if not start.isEnabled():
             return
+        if silero.isChecked():
+            try:
+                check = new_check(load_silero())
+            except OSError as error:
+                report(str(error))
+                stop_check("speech detector unavailable")
+                return
+            report("Local Silero loaded. Capture is still off.")
+        silero.setEnabled(False)
         armed = True
         start.setEnabled(False)
-        drive(lambda: check.start(register))
+        timed.setEnabled(False)
+        drive(lambda: check.start(register, timed_stop=timed.isChecked()))
         if not check.ended:
             timer.start()
 

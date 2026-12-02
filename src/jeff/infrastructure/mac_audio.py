@@ -6,6 +6,7 @@ The default input snapshot can become stale before a later hold.
 
 import ctypes as c
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
@@ -53,6 +54,18 @@ _AUTHORIZATION_STATUSES = {
 }
 
 
+def microphone_permission(read_status: Callable[[], int] | None = None) -> MicrophonePermission:
+    """Check only the calling process’s authorization, without inspecting an input device."""
+    if read_status is None:
+        if sys.platform != "darwin":
+            return MicrophonePermission.UNAVAILABLE
+        read_status = _MacAudioInspection().permission_status
+    try:
+        return _AUTHORIZATION_STATUSES.get(read_status(), MicrophonePermission.UNAVAILABLE)
+    except (LookupError, OSError):
+        return MicrophonePermission.UNAVAILABLE
+
+
 def diagnose_microphone(inspection: AudioInspection | None = None) -> MicrophoneDiagnostics:
     """Return a point-in-time snapshot, not capture readiness or a permission grant."""
     if inspection is None:
@@ -62,12 +75,7 @@ def diagnose_microphone(inspection: AudioInspection | None = None) -> Microphone
             )
         inspection = _MacAudioInspection()
 
-    try:
-        permission = _AUTHORIZATION_STATUSES.get(
-            inspection.permission_status(), MicrophonePermission.UNAVAILABLE
-        )
-    except (LookupError, OSError):
-        permission = MicrophonePermission.UNAVAILABLE
+    permission = microphone_permission(inspection.permission_status)
 
     try:
         object_id = inspection.default_input_id()

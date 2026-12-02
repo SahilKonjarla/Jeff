@@ -20,19 +20,29 @@ Don't grant Terminal broad microphone access as a workaround. Check that the dis
 is the built-in microphone before clicking **Arm one microphone check**. The utility pins
 that input for this run and does not switch to another device.
 
-Keep the probe window in front. With **Control+Shift+Space**:
+Keep the probe window in front. To test speech detection rather than the original level gate,
+select **Use local Silero speech detector (16, 24, or 48 kHz)** before arming. This optional proof
+reuses the retained local runtime and verifies the detector asset; it never installs or pulls
+anything. It refuses unsupported input formats or an unavailable detector. The probe throws
+away buffered PCM on teardown. The ordinary desktop continues to use its level gate.
+
+With **Control+Shift+Space**:
 
 1. Hold briefly, speak, and wait for **Owned Audio Queue readback: running**. Release and check
    for **released … owned queue disposed; capture OFF**.
 2. Hold quietly for five seconds and keep holding briefly. Look for **no_speech** near five seconds,
    and confirm there is no second start while still held. Release and freshly press to confirm rearm.
 3. During a noisy hold, note whether **Activity gate triggered** appears; the level check can mistake
-   noise for speech. In a separate hold, speak and keep holding through 30 seconds. Look for
+   noise for speech. With Silero selected, note whether **Silero detected speech** appears
+   instead; a person speaking nearby can still trigger it. In a separate hold, speak and
+   keep holding through 30 seconds. Look for
    **hold_limit … capture OFF**, with no restart before release.
-4. With the app bundle, click **Stop check** during a fresh hold and look for
-   **shutdown … owned queue disposed** and **Check ended** in the window. Closing the
-   window or switching apps also ends the check, but a Finder-launched app has no terminal
-   transcript; don't count an unobserved close result as verified.
+4. Use a separate session for stop while held. Before arming, select **Stop two seconds
+   after capture is confirmed running**. Hold the chord through **Timed stop passed** and
+   **Check ended**, then release. The probe should report confirmed queue disposal and
+   shortcut removal. Releasing early is not a pass. This avoids clicking while holding the
+   chord. Closing the window or switching apps also ends the check, but a Finder-launched
+   app has no terminal transcript; don't count an unobserved close result as verified.
 
 The single session ends at its two-minute deadline on the event loop; its clock-gap check disarms on
 resume rather than handling a late press. It is not a hard-real-time watchdog. Running readback and
@@ -40,6 +50,13 @@ synchronous disposal describe Jeff's owned queue, not other apps' microphone use
 unconfirmed disposal or shortcut removal as a failed check. Report only the diagnostic lines and
 observations; the probe writes no audio, performs no transcription, and starts no Jeff daemon,
 database, Docker job, or provider call.
+
+For a separately approved permission diagnosis, a freshly rebuilt Mic Check bundle supports
+`open -g -n --stdout /absolute/private/status.log "…/Jeff M07 Mic Check.app" --args --permission-status`.
+This fresh process reports only its own microphone authorization, with no Qt window, input-device
+query, or permission prompt. The running probe reports changes in its own permission readback.
+A successful system reset is not evidence that a running probe detected the change. Compare the
+reports only within an explicitly approved live test; never reset other grants.
 
 ## M07 isolated desktop proof (operator only)
 

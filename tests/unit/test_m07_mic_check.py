@@ -6,14 +6,16 @@ checked without inspecting the real proof installation.
 
 from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
 from jeff.application.voice_capture import CaptureEvent
 from jeff.application.voice_shortcut import HotkeyUnavailable
 from jeff.infrastructure.mac_audio import MicrophonePermission
+from scripts import m07_mic_check
 from scripts.m07_desktop_proof import _proof_paths
-from scripts.m07_mic_check import MicCheck, PermissionGate
+from scripts.m07_mic_check import MicCheck, PermissionGate, PermissionObservation
 
 
 def test_desktop_proof_requires_explicit_private_shared_fixture(tmp_path: Path) -> None:
@@ -33,6 +35,35 @@ def test_desktop_proof_requires_explicit_private_shared_fixture(tmp_path: Path) 
     alias.symlink_to(runtime)
     with pytest.raises(ValueError, match="canonical"):
         _proof_paths([str(data), str(alias)])
+
+
+def test_active_permission_observation_reports_changes_only() -> None:
+    messages: list[str] = []
+    read = Mock(side_effect=[3, 3, 0, 2, 2])
+    observer = PermissionObservation(read, messages.append)
+    assert [observer.read() for _ in range(5)] == [3, 3, 0, 2, 2]
+    assert messages == [
+        "Active probe microphone permission: authorized.",
+        "Active probe microphone permission: not_determined.",
+        "Active probe microphone permission: denied.",
+    ]
+
+
+def test_fresh_permission_entrypoint_does_not_request_or_inspect_input(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(m07_mic_check.sys, "platform", "darwin")
+    monkeypatch.setattr(m07_mic_check.sys, "argv", ["mic-check", "--permission-status"])
+    request = Mock(side_effect=AssertionError("observer must never request access"))
+    monkeypatch.setattr(m07_mic_check, "_bundle_request", lambda: request)
+    monkeypatch.setattr(m07_mic_check, "microphone_permission", lambda: MicrophonePermission.DENIED)
+    inspect = Mock(side_effect=AssertionError("observer must never inspect a device"))
+    monkeypatch.setattr(m07_mic_check, "_PinnedInspection", inspect)
+    assert m07_mic_check.main() == 1
+    assert m07_mic_check.main(bundled=True) == 0
+    assert "Fresh process microphone permission: denied." in capsys.readouterr().out
+    request.assert_not_called()
+    inspect.assert_not_called()
 
 
 def test_probe_permission_is_explicit_one_shot_and_does_not_arm_capture() -> None:
@@ -198,6 +229,52 @@ def test_unconfirmed_closure_reports_failure_and_disarms() -> None:
     rig.check.edge(False)
     assert rig.check.ended and not rig.check.cleanup_ok
     assert rig.closed == 1
+    assert not any("capture OFF" in message for message in rig.messages)
+
+
+def test_timed_stop_waits_for_running_poll_and_does_not_reopen() -> None:
+    rig = Rig()
+    rig.check.start(rig.register, timed_stop=True)
+    rig.check.poll()
+    assert rig.capture.press_calls == 0
+    rig.check.edge(True)
+    rig.now = rig.wall = 0.25
+    rig.check.poll()
+    assert "Timed stop in two seconds" in rig.messages[-1]
+    rig.now = rig.wall = 2.24
+    rig.check.poll()
+    assert not rig.check.ended and rig.capture.capture_may_be_open
+    rig.now = rig.wall = 2.25
+    rig.check.poll()
+    assert rig.check.ended and rig.check.timed_stop_verified
+    assert not rig.capture.capture_may_be_open
+    assert rig.closed == rig.capture.shutdown_calls == 1
+    rig.check.edge(True)
+    rig.check.edge(False)
+    rig.check.edge(True)
+    assert rig.capture.press_calls == 1
+
+
+def test_releasing_early_is_not_a_timed_stop_pass() -> None:
+    rig = Rig()
+    rig.check.start(rig.register, timed_stop=True)
+    rig.check.edge(True)
+    rig.check.poll()
+    rig.check.edge(False)
+    assert rig.check.ended and not rig.check.timed_stop_verified
+    assert rig.check.cleanup_ok and rig.closed == 1
+    assert "Timed stop not verified." in rig.messages
+
+
+def test_cleanup_failure_cannot_pass_timed_stop() -> None:
+    rig = Rig()
+    rig.check.start(rig.register, timed_stop=True)
+    rig.check.edge(True)
+    rig.check.poll()
+    rig.capture.close_failed = True
+    rig.now = rig.wall = 2.0
+    rig.check.poll()
+    assert rig.check.ended and not rig.check.cleanup_ok and not rig.check.timed_stop_verified
     assert not any("capture OFF" in message for message in rig.messages)
 
 

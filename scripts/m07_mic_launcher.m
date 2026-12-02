@@ -6,6 +6,7 @@
 #include <dlfcn.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <string.h>
 
 static bool probe_identity(void) {
     NSBundle *bundle = NSBundle.mainBundle;
@@ -43,6 +44,12 @@ int main(int argc, char **argv) {
             return 1;
         }
         char *args[] = {JEFF_PY_EXECUTABLE, "-I", "-B", "-c", JEFF_PY_ENTRY, NULL, NULL, NULL, NULL};
+        // A fresh Mic Check process can inspect permission without entering Qt.
+        if (argc == 2 && strcmp(argv[1], "--permission-status") == 0 &&
+            strcmp(JEFF_BUNDLE_ID, "local.jeff.m07-mic-check") == 0) {
+            args[5] = argv[1];
+            return run(6, args);
+        }
         // The desktop proof accepts two installation paths and an optional speech flag.
         if (argc == 3 || argc == 4) {
             for (int i = 1; i < argc; i++) args[i + 4] = argv[i];
