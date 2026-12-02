@@ -119,7 +119,9 @@ returned a branch answer. The UI polish did not rerun this cloud check.
 from the existing inbox; use `jeff watch job <job-id>` on the same proof installation if
 a watch is needed. Only new notices are eligible. Quiet mode, No playback, arming, an active
 modal, or a scope change suppresses speech, with no backlog. Spoken delivery neither
-acknowledges the inbox nor opens the mic.
+acknowledges the inbox nor opens the mic. The operator verified this in Desktop Proof
+by watching an already-finished fixture job and checking that its notification remained
+pending after the alert, with the microphone off. No new job was needed.
 
 ## M04 pytest runner image
 
