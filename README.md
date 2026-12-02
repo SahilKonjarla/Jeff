@@ -110,6 +110,28 @@ reopen it from the tray. Without the tray, the window's controls remain
 available and closing it exits only the desktop. Quitting the desktop never
 stops the daemon. See the [desktop module map](src/jeff/interfaces/desktop/README.md).
 
+### M07 verification and limits
+
+M07 is accepted for ordinary local voice and Desktop Proof cloud fallback. The
+scope limits below are accepted deferrals, not additional release gates for M07.
+
+- **Ordinary Jeff.app:** On the isolated macOS installation, the operator confirmed the app’s
+  own permission grant, mic-off startup, a visible and audible local branch reply, voice choice,
+  recognition preview, the live menu-bar indicator, and a voice test preview that did not submit
+  a job. Saved-result speech and spoken alerts have automated coverage in this path; those two
+  ordinary-app flows were not repeated live.
+- **Desktop Proof:** Separate live checks covered cloud STT and text-only TTS, stopping cloud
+  playback, the disconnected local round trip, and speaking a saved job result and completion
+  alert. The [proof walkthrough](scripts/README.md#m07-isolated-desktop-proof-operator-only)
+  records the scope and limits of the local persistence check.
+- **Not established:** Continuous microphone streaming to a recognizer, immediate closure on
+  mid-hold macOS permission revocation, and an installed app distributed outside the checkout.
+  Ordinary Jeff.app stays local-only. Its development bundle and the proof’s credential loader
+  are not production distribution or cloud credential setup.
+- **Closeout checks:** Ruff and 331 focused tests passed. The unit and architecture suites had
+  1,333 passes and one failure in the unchanged M05 native process inventory test. Strict mypy
+  reported 35 errors in M07 code and tests. Integration, acceptance, and CI were not rerun.
+
 ## Pytest jobs (M04)
 
 With an explicitly configured guarded `pytest` profile whose pinned image contains

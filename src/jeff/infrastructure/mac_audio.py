@@ -22,12 +22,16 @@ _UTF8 = 0x08000100
 
 @dataclass(frozen=True)
 class MicrophoneDiagnostics:
+    """Read-only microphone authorization and input-route snapshot."""
+
     permission: MicrophonePermission
     input_status: DefaultInputStatus
     input_name: str | None = None
 
 
 class AudioInspection(Protocol):
+    """Read only the calling process’s permission and the default input."""
+
     def permission_status(self) -> int: ...
 
     def default_input_id(self) -> int: ...
@@ -36,6 +40,8 @@ class AudioInspection(Protocol):
 
 
 class OutputInspection(Protocol):
+    """Read the playback route without creating an output stream."""
+
     def default_output_id(self) -> int: ...
 
     def output_name(self, object_id: int) -> str: ...
@@ -85,6 +91,7 @@ def diagnose_speaker(inspection: OutputInspection | None = None) -> AudioRoute:
 
 
 def diagnose_voice_devices() -> VoiceDeviceReport:
+    """Report defaults independently so an input failure does not hide output."""
     microphone = diagnose_microphone()
     return VoiceDeviceReport(
         AudioRoute(microphone.input_status, microphone.input_name),

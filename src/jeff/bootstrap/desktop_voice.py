@@ -52,6 +52,8 @@ def desktop_voice_devices(*, retain_audio: bool = False) -> VoiceDevices:
 
 @dataclass(frozen=True)
 class LocalDesktopSpeech:
+    """Voice wiring valid only for the lifetime of one app session."""
+
     pipeline: VoicePipeline
     live: VoiceLiveOptions
     settings: Callable[[QtWidgets.QVBoxLayout], None]
@@ -84,6 +86,7 @@ def desktop_local_speech(client: Callable[[], ProjectClient]) -> Iterator[LocalD
         layout.addWidget(group)
 
     def stream(text: str) -> StreamingPlayback:
+        # Snapshot the session choice before the playback worker starts.
         voice = SPEECH_VOICES[voice_index][1]
         return StreamingPlayback(
             playback,

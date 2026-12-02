@@ -14,6 +14,8 @@ MAX_HOLD_SECONDS = 30.0
 
 
 class CaptureStream(Protocol):
+    """One owned input stream with synchronous closure confirmation."""
+
     def close(self) -> None:
         """Return only when capture has stopped, or raise if closure is unconfirmed."""
         ...
@@ -28,6 +30,8 @@ class CaptureStartUnconfirmed(Exception):
 
 
 class CaptureEvent(Enum):
+    """Lifecycle signal; only RELEASED permits the normal audio handoff."""
+
     OPENED = "opened"
     RELEASED = "released"
     NO_SPEECH = "no_speech"

@@ -40,11 +40,15 @@ class _QueueStatusError(CaptureUnavailable):
 
 @dataclass(frozen=True)
 class InputDevice:
+    """Pin the route ID and stable UID for the lifetime of a hold."""
+
     object_id: int
     uid: str
 
 
 class InputInspection(Protocol):
+    """Read permission and ownership facts without opening a stream."""
+
     def permission_status(self) -> int: ...
 
     def default_input_id(self) -> int: ...
@@ -55,6 +59,8 @@ class InputInspection(Protocol):
 
 
 class InputQueue(Protocol):
+    """An input queue with explicit prepare, start and close operations."""
+
     def prepare(self, device: InputDevice) -> None: ...
 
     def start(self) -> None: ...

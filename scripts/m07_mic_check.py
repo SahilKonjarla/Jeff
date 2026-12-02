@@ -36,6 +36,8 @@ _TIMED_STOP_REASON = "timed stop while held"
 
 
 class Capture(Protocol):
+    """Expose capture ownership and deadlines to the operator probe."""
+
     @property
     def capture_may_be_open(self) -> bool: ...
 
@@ -52,6 +54,8 @@ class Capture(Protocol):
 
 
 class Registration(Protocol):
+    """Close the single temporary shortcut registration owned by the probe."""
+
     def close(self) -> None: ...
 
 
@@ -349,6 +353,7 @@ def _permission_status_only(bundled: bool) -> int:
 
 
 def main(*, bundled: bool = False) -> int:
+    """Open the operator probe, or perform the explicit permission readback only."""
     if sys.platform != "darwin":
         print("This operator check requires native macOS.", file=sys.stderr)
         return 1

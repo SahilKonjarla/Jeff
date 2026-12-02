@@ -10,11 +10,15 @@ from enum import Enum
 
 
 class SpeechRoute(Enum):
+    """Independent fallback routes with different input payloads."""
+
     TRANSCRIPTION = "transcription"
     SYNTHESIS = "synthesis"
 
 
 class SpeechMode(Enum):
+    """Only Standard can admit cloud speech, and only after explicit opt-in."""
+
     STANDARD = "standard"
     LOCAL_ONLY = "local_only"
     OFFLINE = "offline"
@@ -22,6 +26,8 @@ class SpeechMode(Enum):
 
 @dataclass(frozen=True)
 class SpeechFallbackPolicy:
+    """Immutable session snapshot; both cloud routes start disabled."""
+
     mode: SpeechMode = SpeechMode.STANDARD
     cloud_stt: bool = False
     cloud_tts: bool = False

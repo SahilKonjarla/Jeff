@@ -30,6 +30,8 @@ class CloudTranscriptionUnavailable(OSError):
 
 @dataclass(frozen=True)
 class TranscriptionRequest:
+    """A bounded provider request whose audio is omitted from its repr."""
+
     content_type: str
     body: bytes = field(repr=False)
     endpoint: str = field(init=False, default=_ENDPOINT)
@@ -39,11 +41,15 @@ class TranscriptionRequest:
 
 @dataclass(frozen=True)
 class TranscriptionResponse:
+    """Provider status and body; the body is omitted from repr to protect text."""
+
     status: int
     body: bytes = field(repr=False)
 
 
 class TranscriptionTransport(Protocol):
+    """One request to the pinned STT endpoint, authorized at send time."""
+
     def __call__(
         self, request: TranscriptionRequest, *, authorize_send: Callable[[], None]
     ) -> TranscriptionResponse:

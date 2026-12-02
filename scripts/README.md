@@ -64,7 +64,9 @@ In the checkout's existing `.venv`, run
 `.venv/bin/python -m scripts.build_m07_mic_check --jeff-desktop` to build and verify
 `.agent-work/temporary/Jeff.app`. The build never launches the app. It will not replace an
 existing bundle; quit and move the existing bundle aside before building a replacement.
-Run `.venv/bin/jeff desktop` to pass the CLI's selected installation paths to the app.
+Rebuild when the native launcher or permission description changes; macOS may ask for
+permission again. Run `.venv/bin/jeff desktop` to pass the CLI's selected installation
+paths to the app.
 This local ad-hoc signed app is not a distributable installer. It uses a microphone permission
 identity distinct from Desktop Proof and does not arm the microphone at launch.
 

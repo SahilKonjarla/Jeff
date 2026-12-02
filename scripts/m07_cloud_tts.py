@@ -20,6 +20,8 @@ class CloudSpeechUnavailable(OSError):
 
 
 class CloudTextSpeech(Protocol):
+    """A cloud adapter receives reply text only, never capture audio."""
+
     def __call__(
         self,
         text: str,

@@ -40,6 +40,8 @@ _CUE_INTERVAL_MS = 15
 
 
 class MicrophoneActivity(StrEnum):
+    """Owned capture state, distinct from arming and from speech playback."""
+
     OFF = "Off"
     STARTING = "Starting"
     CAPTURING = "Capturing"
@@ -47,6 +49,8 @@ class MicrophoneActivity(StrEnum):
 
 
 class Capture(Protocol):
+    """Capture adapter for one arm, with fail-closed shutdown reporting."""
+
     @property
     def capture_may_be_open(self) -> bool: ...
 
@@ -64,15 +68,19 @@ class Capture(Protocol):
 
 
 def unavailable_input() -> str:
+    """Explain why an unconfigured microphone cannot be used."""
     return "Native microphone capture is unavailable."
 
 
 def unavailable_capture() -> Capture:
+    """Refuse capture when the host has no injected adapter."""
     raise RuntimeError(unavailable_input())
 
 
 @dataclass(frozen=True)
 class VoiceDevices:
+    """Host services; defaults never register a shortcut or open an input."""
+
     register: RegisterShortcut = unavailable_shortcut
     capture: Callable[[], Capture] = unavailable_capture
     input_problem: Callable[[], str | None] = unavailable_input
@@ -202,6 +210,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
 
     @property
     def microphone_activity(self) -> MicrophoneActivity:
+        """Give the menu and console one source for capture indication."""
         return self._microphone_activity
 
     def _set_microphone_activity(self, activity: MicrophoneActivity) -> None:

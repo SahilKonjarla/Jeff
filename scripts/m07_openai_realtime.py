@@ -19,6 +19,8 @@ _INSTRUCTIONS = (
 
 
 class RealtimeSession(Protocol):
+    """Bounded event I/O for one provider session, with explicit teardown."""
+
     def send(self, event: dict[str, object]) -> None: ...
 
     def receive(self) -> bytes | None: ...

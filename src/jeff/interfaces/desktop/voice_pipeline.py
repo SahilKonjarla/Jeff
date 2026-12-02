@@ -26,6 +26,8 @@ _MAX_BRANCH = 256
 
 @dataclass(frozen=True)
 class VoiceScope:
+    """Bind a held utterance and its reply to one project and daemon instance."""
+
     directory: Path
     project_id: UUID
     daemon_id: UUID
@@ -41,6 +43,8 @@ class VoiceTestIntent:
 
 @dataclass(frozen=True)
 class RecognitionRequest:
+    """Per-utterance scope and flags, shared with the recognition worker."""
+
     scope: VoiceScope
     cancelled: Event = field(default_factory=Event)
     cloud_attempted: Event = field(default_factory=Event)
@@ -119,6 +123,8 @@ def spoken_test_failures(
 
 
 class Playback(Protocol):
+    """Owner-loop playback handle that reports completion and confirms stop."""
+
     def done(self) -> bool: ...
 
     def stop(self) -> None:
@@ -127,11 +133,15 @@ class Playback(Protocol):
 
 
 class StreamingPlayer(Playback, Protocol):
+    """Separates synthesis in progress from started audio output."""
+
     @property
     def started(self) -> bool: ...
 
 
 class VoiceState(Enum):
+    """Pipeline state, separate from whether macOS capture is open."""
+
     OFF = "off"
     CAPTURING = "capturing"
     RECOGNIZING = "recognizing"

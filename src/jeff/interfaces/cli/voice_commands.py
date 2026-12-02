@@ -17,6 +17,7 @@ def register(
     configure_voice: Callable[[], int] | None,
     catalog: Callable[[], tuple[tuple[str, str], ...]] | None,
 ) -> None:
+    """Register commands without inspecting hardware, starting Jeff, or importing Qt."""
     voice = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
     app.add_typer(voice, name="voice", help="Inspect and configure local hold-to-talk speech.")
 

@@ -13,6 +13,8 @@ _PLAYBACK_SECONDS = 45.0
 
 
 class PCMOutput(Protocol):
+    """Owner-loop sink for queued PCM; offer must not wait for the device."""
+
     @property
     def started(self) -> bool: ...
 

@@ -15,6 +15,8 @@ _MAX_BYTES = 48_000  # Half a second at 48 kHz; still finite at lower rates.
 
 
 class FrameClassifier(Protocol):
+    """Classify an in-memory input frame with state local to this probe."""
+
     def reset(self) -> None: ...
 
     def accept(self, pcm: bytes, rate: int) -> bool: ...

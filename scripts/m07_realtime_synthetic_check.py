@@ -16,6 +16,7 @@ _TEXT = "The current branch is main."
 
 
 def run(root: Path, directory: Path, connection: NativeRealtimeSocket) -> int:
+    """Send one fixed reply; keep only the synthetic WAV and a redacted receipt."""
     if not directory.is_absolute() or directory.resolve(strict=True) != directory:
         raise ValueError("Synthetic check needs an absolute, private arena")
     info = directory.stat()

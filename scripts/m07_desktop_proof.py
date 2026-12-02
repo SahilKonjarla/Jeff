@@ -69,6 +69,7 @@ _PLAYBACK_CHECK_REPLY = (
 
 
 def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
+    """Run the isolated fixture console without sharing ordinary Desktop permission."""
     from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ignore]
 
     app = QtWidgets.QApplication(["Jeff Desktop Proof"])

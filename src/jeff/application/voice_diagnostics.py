@@ -6,6 +6,8 @@ from typing import Literal
 
 
 class MicrophonePermission(StrEnum):
+    """Authorization of the calling process, independent of device status."""
+
     NOT_DETERMINED = "not_determined"
     RESTRICTED = "restricted"
     DENIED = "denied"
@@ -14,6 +16,8 @@ class MicrophonePermission(StrEnum):
 
 
 class AudioDeviceStatus(StrEnum):
+    """Distinguish an absent default route from an incomplete inspection."""
+
     AVAILABLE = "available"
     NO_DEVICE = "no_device"
     UNAVAILABLE = "unavailable"
@@ -21,11 +25,14 @@ class AudioDeviceStatus(StrEnum):
 
 @dataclass(frozen=True)
 class AudioRoute:
+    """A point-in-time default route; availability does not prove working audio."""
+
     status: AudioDeviceStatus
     name: str | None = None
 
     @property
     def description(self) -> str:
+        """Show a device name if known, otherwise a readable status."""
         return self.name or self.status.value.replace("_", " ")
 
 

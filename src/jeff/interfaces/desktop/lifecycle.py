@@ -100,6 +100,7 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
             window.installEventFilter(self)
 
     def update_microphone_activity(self, activity: MicrophoneActivity) -> None:
+        """Mirror capture state without granting the menu any microphone controls."""
         if self.menu_mic is None:
             return
         label = f"Microphone: {activity.value}"
@@ -177,6 +178,7 @@ class DesktopControls(QtCore.QObject):  # type: ignore[misc,unused-ignore]
         self._show_settings(voice_first=False)
 
     def open_voice_settings(self) -> None:
+        """Open the Voice tab; the ordinary Settings disarm path still runs."""
         self._show_settings(voice_first=True)
 
     def _show_settings(self, *, voice_first: bool) -> None:

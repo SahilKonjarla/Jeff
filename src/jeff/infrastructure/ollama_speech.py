@@ -33,6 +33,7 @@ class SpeechUnavailable(OSError):
 
 
 def pcm_wav(pcm: bytes, rate: int) -> bytes:
+    """Wrap bounded mono PCM16 as WAV in memory, without a temporary file."""
     if not 8_000 <= rate <= 192_000 or not pcm or len(pcm) % 2 or len(pcm) > 60 * rate:
         raise SpeechUnavailable("Invalid PCM input")
     output = io.BytesIO()

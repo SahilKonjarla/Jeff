@@ -10,6 +10,8 @@ from .icons import jeff_icon
 
 
 class Workspace:
+    """Lay out project, job and inbox views without making daemon calls."""
+
     def __init__(self, window: QtWidgets.QWidget) -> None:
         window.setWindowIcon(jeff_icon("app"))
         window.setWindowTitle("Jeff — Project workspace")

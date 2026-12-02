@@ -1,6 +1,6 @@
 # Desktop console (M06)
 
-`jeff desktop` is an optional PySide6 client. [Install and use it](../../../../README.md#macos-desktop-m06) on macOS 14 or later. Bootstrap imports Qt only for the desktop command. The desktop uses the CLI's installation selection and typed clients; it does not access PostgreSQL or Docker directly or run Git locally.
+`jeff desktop` is an optional PySide6 client. [Build and use the development app](../../../../README.md#macos-desktop-m06) on macOS 14 or later. Only the app process imports Qt; CLI help and read-only voice diagnostics do not. The desktop uses the CLI's installation selection and typed clients; it does not access PostgreSQL or Docker directly or run Git locally.
 
 | Files | Responsibility |
 | --- | --- |
@@ -10,7 +10,7 @@
 | `notification_poll.py`, `notifications.py`, `native_alerts.py` | Poll the daemon inbox off the UI thread; suppress replay and quiet-mode delivery without changing durable state. Cocoa presentation is best effort. |
 | `lifecycle.py` | The same explicit Start/Stop and settings in the window and tray. GUI Start passes a masked, unsaved credential to the existing launcher, not to a separate store. |
 | `voice_shortcut_settings.py` | Session-local shortcut selection and an explicit 30-second registration test. No microphone access. |
-| `voice_controls.py` | Explicit arm/disarm and capture status in the console. Requires pre-existing authorization and a connected selected project. Hide, disconnect, settings, and quit disarm; reconnect never re-arms. |
+| `voice_controls.py` | Explicit arm/disarm and shared capture status for the console and tray. Arming requires authorization for Jeff.app and a connected selected project. Hide, disconnect, settings, and quit disarm; reconnect never re-arms. |
 | `voice_pipeline.py` | Hand off a bounded released utterance and present scoped ephemeral replies. Ordinary Desktop routes the branch question and the selected job’s saved result, and previews test intent without a proposal. Desktop Proof also exercises cloud speech. Speech adapters are injected. |
 | `icons.py`, `jeff-app.svg`, `jeff-tray.svg`, `jeff-tray-mic.svg` | Full-color app artwork and monochrome menu-bar templates. The tray mirrors microphone activity without controlling capture. |
 

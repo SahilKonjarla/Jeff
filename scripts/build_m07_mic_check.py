@@ -19,6 +19,7 @@ _EXECUTABLE = "jeff-m07-mic-check"
 
 
 def build(*, desktop: bool = False, jeff_desktop: bool = False) -> Path:
+    """Build one bundle against the checkout’s Python; never replace Jeff.app or launch it."""
     if desktop and jeff_desktop:
         raise ValueError("Choose one desktop bundle type.")
     if sys.platform != "darwin":
@@ -112,6 +113,7 @@ def build(*, desktop: bool = False, jeff_desktop: bool = False) -> Path:
     if plistlib.loads(plist.read_bytes()) != metadata:
         raise RuntimeError("Bundle metadata readback did not match.")
     if jeff_desktop:
+        # Expose the CLI target only after the staged bundle passes verification.
         bundle.rename(destination)
         return destination
     return bundle

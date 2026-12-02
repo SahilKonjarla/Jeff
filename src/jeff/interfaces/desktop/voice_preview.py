@@ -12,6 +12,8 @@ _MAX_PREVIEWS = 3
 
 @dataclass(frozen=True)
 class VoiceLiveOptions:
+    """Optional local preview and activation cue; neither grants capture."""
+
     preview: "VoicePreview | None" = None
     play_cue: Callable[[], Playback] | None = None
 
