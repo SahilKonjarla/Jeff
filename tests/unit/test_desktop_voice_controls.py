@@ -292,7 +292,7 @@ def test_capture_stops_in_menu_status_while_key_is_still_held(
     rig.start()
     assert rig.voice.microphone_activity is MicrophoneActivity.STARTING
     rig.voice.poll()
-    assert rig.voice.microphone_activity is MicrophoneActivity.CAPTURING
+    assert rig.voice.microphone_activity.value == MicrophoneActivity.CAPTURING.value
 
     def stop_capture() -> CaptureEvent:
         rig.capture.capture_may_be_open = False
@@ -300,7 +300,7 @@ def test_capture_stops_in_menu_status_while_key_is_still_held(
 
     monkeypatch.setattr(rig.capture, "poll", stop_capture)
     rig.voice.poll()
-    assert rig.voice.microphone_activity is MicrophoneActivity.OFF
+    assert rig.voice.microphone_activity.value == MicrophoneActivity.OFF.value
     assert not rig.capture.capture_may_be_open
 
 

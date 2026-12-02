@@ -522,6 +522,7 @@ class VoicePipeline:
         self,
         timer: _StageTimer,
         call: Callable[P, str | bytes | None],
+        /,
         *args: P.args,
         **kwargs: P.kwargs,
     ) -> str | bytes | None:

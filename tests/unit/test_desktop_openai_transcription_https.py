@@ -4,6 +4,7 @@ The fake connection distinguishes TLS setup from the POST, so a revoked route
 can be proven to withhold both audio and the authorization header.
 """
 
+import http.client
 from collections.abc import Iterator
 from unittest.mock import MagicMock, Mock
 
@@ -29,7 +30,7 @@ class Rig:
         self.connection = Mock()
         self.connection.getresponse.return_value = self.response
         self.connect = Mock(return_value=self.connection)
-        monkeypatch.setattr(openai_transcription_https.http.client, "HTTPSConnection", self.connect)
+        monkeypatch.setattr(http.client, "HTTPSConnection", self.connect)
         self.transport = OpenAITranscriptionHTTPS(self.credential)
         self.request = TranscriptionRequest("multipart/form-data; boundary=test", b"synthetic")
 

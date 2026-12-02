@@ -1,6 +1,9 @@
 """Fake network and output prove streamed delivery and stopped-voice boundaries."""
 
+from __future__ import annotations
+
 import ctypes as c
+import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
@@ -10,7 +13,8 @@ import pytest
 
 from jeff.infrastructure import mac_pcm_output
 from jeff.infrastructure.mac_audio_capture import _Buffer
-from jeff.infrastructure.streaming_speech import CHUNK_BYTES, StreamingPlayback
+from jeff.infrastructure.mac_pcm_output import CHUNK_BYTES
+from jeff.infrastructure.streaming_speech import StreamingPlayback
 
 
 class Output:
@@ -91,18 +95,26 @@ def test_native_output_queue_aligns_pcm_and_confirms_disposal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     api = Mock()
-    monkeypatch.setattr(mac_pcm_output.sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(mac_pcm_output, "_api", lambda: api)
     data = [c.create_string_buffer(CHUNK_BYTES) for _ in range(4)]
     buffers = [_Buffer(CHUNK_BYTES, c.addressof(block), 0) for block in data]
     names = iter(c.addressof(buffer) for buffer in buffers)
 
-    def new(*args: object) -> int:
-        c.cast(args[-1], c.POINTER(c.c_void_p)).contents.value = 12
+    def new(
+        _format: c._CArgObject,
+        _callback: object,
+        _context: None,
+        _loop: None,
+        _mode: None,
+        _flags: int,
+        queue: c._CArgObject,
+    ) -> int:
+        c.cast(queue, c.POINTER(c.c_void_p)).contents.value = 12
         return 0
 
-    def allocate(*args: object) -> int:
-        c.cast(args[-1], c.POINTER(c.c_void_p)).contents.value = next(names)
+    def allocate(_queue: c.c_void_p, _size: int, buffer: c._CArgObject) -> int:
+        c.cast(buffer, c.POINTER(c.c_void_p)).contents.value = next(names)
         return 0
 
     api.AudioQueueNewOutput.side_effect = new

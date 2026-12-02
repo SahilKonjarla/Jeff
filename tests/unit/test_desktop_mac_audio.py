@@ -4,6 +4,7 @@ Fake permission and device snapshots stay independent, including when the
 system default changes between reads.
 """
 
+import sys
 from collections.abc import Iterator
 from unittest.mock import Mock
 
@@ -95,7 +96,7 @@ def test_permission_lookup_failure_does_not_hide_device() -> None:
 
 
 def test_non_macos_does_not_load_native_frameworks(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(mac_audio.sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", "linux")
     no_native = Mock(side_effect=AssertionError("must not use macOS APIs"))
     monkeypatch.setattr(mac_audio, "_MacAudioInspection", no_native)
     assert diagnose_microphone() == MicrophoneDiagnostics(

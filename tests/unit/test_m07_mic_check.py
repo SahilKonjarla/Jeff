@@ -4,6 +4,7 @@ The proof path, one-time permission gate, and independent arm action are
 checked without inspecting the real proof installation.
 """
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import Mock
@@ -52,8 +53,8 @@ def test_active_permission_observation_reports_changes_only() -> None:
 def test_fresh_permission_entrypoint_does_not_request_or_inspect_input(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(m07_mic_check.sys, "platform", "darwin")
-    monkeypatch.setattr(m07_mic_check.sys, "argv", ["mic-check", "--permission-status"])
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "argv", ["mic-check", "--permission-status"])
     request = Mock(side_effect=AssertionError("observer must never request access"))
     monkeypatch.setattr(m07_mic_check, "_bundle_request", lambda: request)
     monkeypatch.setattr(m07_mic_check, "microphone_permission", lambda: MicrophonePermission.DENIED)

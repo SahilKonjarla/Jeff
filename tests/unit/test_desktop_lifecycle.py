@@ -32,13 +32,14 @@ def test_menu_bar_mirrors_microphone_activity_without_an_action(
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     widgets = pytest.importorskip("PySide6.QtWidgets")
     from jeff.interfaces.desktop import lifecycle
+    from jeff.interfaces.desktop.icons import jeff_icon
     from jeff.interfaces.desktop.voice_controls import MicrophoneActivity
 
     app = widgets.QApplication.instance() or widgets.QApplication([])
     window = widgets.QWidget()
     tray = Mock()
     tray.isSystemTrayAvailable.return_value = True
-    icon = lifecycle.jeff_icon("tray-mic")
+    icon = jeff_icon("tray-mic")
     assert not icon.isNull() and icon.isMask()
     icons = Mock(side_effect=lambda variant: variant)
     monkeypatch.setattr(lifecycle, "jeff_icon", icons)

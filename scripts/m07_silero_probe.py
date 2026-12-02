@@ -135,8 +135,11 @@ def load_silero() -> BufferedSpeechActivity:
         np = import_module("numpy")
         ort = import_module("onnxruntime")
         for module, version in ((np, "2.5.4"), (ort, "1.31.0")):
-            if module.__version__ != version or not Path(module.__file__).resolve().is_relative_to(
-                site.resolve()
+            module_path = module.__file__
+            if (
+                module.__version__ != version
+                or module_path is None
+                or not Path(module_path).resolve().is_relative_to(site.resolve())
             ):
                 raise OSError("Unexpected retained Silero runtime")
         options = ort.SessionOptions()

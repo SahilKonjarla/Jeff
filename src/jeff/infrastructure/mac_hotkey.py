@@ -35,7 +35,9 @@ def _carbon() -> c.CDLL:
     api = c.CDLL(f"{_FRAMEWORKS}/Carbon.framework/Carbon")
     pointer = c.c_void_p
     uint = c.c_uint32
-    signatures = (
+    signatures: tuple[
+        tuple[c._NamedFuncPointer, list[type[c._CDataType]], type[c._CDataType]], ...
+    ] = (
         (api.GetApplicationEventTarget, [], pointer),
         (api.GetEventKind, [pointer], uint),
         (

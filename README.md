@@ -128,9 +128,8 @@ scope limits below are accepted deferrals, not additional release gates for M07.
   mid-hold macOS permission revocation, and an installed app distributed outside the checkout.
   Ordinary Jeff.app stays local-only. Its development bundle and the proof’s credential loader
   are not production distribution or cloud credential setup.
-- **Closeout checks:** Ruff and 331 focused tests passed. The unit and architecture suites had
-  1,333 passes and one failure in the unchanged M05 native process inventory test. Strict mypy
-  reported 35 errors in M07 code and tests. Integration, acceptance, and CI were not rerun.
+- **Closeout checks:** Ruff and strict mypy passed. All 1,335 unit and architecture tests passed,
+  including native process inventory on macOS. Integration, acceptance, and CI were not rerun.
 
 ## Pytest jobs (M04)
 

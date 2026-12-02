@@ -306,7 +306,7 @@ def _status(code: int, operation: str) -> None:
 def _audio_toolbox() -> c.CDLL:
     api = _framework("AudioToolbox")
     ptr, uint = _Pointer, _UInt
-    signatures = (
+    signatures: tuple[tuple[c._NamedFuncPointer, list[type[c._CDataType]]], ...] = (
         (
             api.AudioQueueNewInput,
             [c.POINTER(_PCMFormat), _InputCallback, ptr, ptr, ptr, uint, c.POINTER(ptr)],
@@ -467,7 +467,8 @@ class _AudioQueue:
             raise CaptureUnavailable("Input queue stopped unexpectedly")
         meter = _Meter()
         self._get_property(b"aqmd", meter)
-        return meter.average
+        average: float = meter.average  # ctypes exposes the c_float field as a Python float.
+        return average
 
     def _get_property(self, selector: bytes, output: _UInt | _Meter) -> None:
         size = _UInt(c.sizeof(output))

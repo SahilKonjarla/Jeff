@@ -17,7 +17,7 @@ _unconfirmed_player: "MacPCMOutput | None" = None
 
 def _api() -> c.CDLL:
     api = _framework("AudioToolbox")
-    definitions = (
+    definitions: tuple[tuple[c._NamedFuncPointer, list[type[c._CDataType]]], ...] = (
         (
             api.AudioQueueNewOutput,
             [c.POINTER(_PCMFormat), _Callback, _Ptr, _Ptr, _Ptr, _UInt, c.POINTER(_Ptr)],

@@ -4,6 +4,7 @@ Pin model identity before audio upload and test client-side cancellation without
 assuming that a local runner stopped its work.
 """
 
+import http.client
 import io
 import json
 import socket
@@ -98,12 +99,10 @@ def test_speech_pcm_is_wrapped_without_a_file(monkeypatch: pytest.MonkeyPatch) -
 def test_cancel_closes_socket_direction_and_fences_the_old_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from jeff.infrastructure import ollama_speech
-
     ollama = OllamaSpeech()
     connection = Mock()
     factory = Mock(return_value=connection)
-    monkeypatch.setattr(ollama_speech.http.client, "HTTPConnection", factory)
+    monkeypatch.setattr(http.client, "HTTPConnection", factory)
     connection.getresponse.side_effect = lambda: cancel(ollama)
     with pytest.raises(OSError, match="aborted"):
         ollama.transcribe(b"\x03\x00", 48_000)

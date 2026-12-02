@@ -2,6 +2,8 @@
 
 import json
 import os
+import subprocess
+import sys
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +28,8 @@ from jeff.application.voice_diagnostics import (
     MicrophonePermission,
     VoiceDeviceReport,
 )
+from jeff.bootstrap import runtime as bootstrap_runtime
+from jeff.bootstrap.runtime import create_project_client
 from jeff.interfaces.cli import create_app
 
 HELP_PATHS = [
@@ -233,11 +237,11 @@ def test_desktop_launches_exact_built_bundle_with_only_selected_paths(
     binary.touch()
     layout = SimpleNamespace(data_dir=tmp_path / "selected data", runtime_dir=tmp_path / "run")
     launch = Mock()
-    monkeypatch.setattr(bootstrap.sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(bootstrap, "find_spec", lambda _: object())
     monkeypatch.setattr(bootstrap, "_desktop_bundle", lambda: bundle)
-    monkeypatch.setattr(bootstrap._runtime, "_selected_layout", lambda: layout)
-    monkeypatch.setattr(bootstrap.subprocess, "run", launch)
+    monkeypatch.setattr(bootstrap_runtime, "_selected_layout", lambda: layout)
+    monkeypatch.setattr(subprocess, "run", launch)
     command = [
         "/usr/bin/open",
         "-n",
@@ -258,11 +262,11 @@ def test_desktop_missing_bundle_never_selects_runtime_or_builds(
 ) -> None:
     from jeff.bootstrap import main as bootstrap
 
-    monkeypatch.setattr(bootstrap.sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(bootstrap, "find_spec", lambda _: object())
     monkeypatch.setattr(bootstrap, "_desktop_bundle", lambda: tmp_path / "Jeff.app")
-    monkeypatch.setattr(bootstrap._runtime, "_selected_layout", forbidden)
-    monkeypatch.setattr(bootstrap.subprocess, "run", forbidden)
+    monkeypatch.setattr(bootstrap_runtime, "_selected_layout", forbidden)
+    monkeypatch.setattr(subprocess, "run", forbidden)
     assert bootstrap._open_desktop() == 1
     assert "--jeff-desktop" in capsys.readouterr().err
 
@@ -280,7 +284,7 @@ def test_bundled_desktop_enables_only_the_composed_local_voice(
     monkeypatch.setenv("JEFF_DATA_DIR", "/previous/data")
     monkeypatch.setenv("JEFF_RUNTIME_DIR", "/previous/run")
     argv = ["Jeff", data, runtime, *(["--voice-settings"] if configure else [])]
-    monkeypatch.setattr(bootstrap.sys, "argv", argv)
+    monkeypatch.setattr(sys, "argv", argv)
     request, settings, local_settings = Mock(), Mock(), Mock()
     pipeline, devices, live = object(), object(), object()
     speech = SimpleNamespace(pipeline=pipeline, settings=local_settings, live=live)
@@ -296,7 +300,7 @@ def test_bundled_desktop_enables_only_the_composed_local_voice(
 
     assert bootstrap.open_bundled_desktop() == 17
     assert (os.environ["JEFF_DATA_DIR"], os.environ["JEFF_RUNTIME_DIR"]) == (data, runtime)
-    local_voice.assert_called_once_with(bootstrap.create_project_client)
+    local_voice.assert_called_once_with(create_project_client)
     voice_settings.assert_called_once_with(request)
     voice_devices.assert_called_once_with(retain_audio=True)
     assert open_console.call_args.kwargs["voice_pipeline"] is pipeline

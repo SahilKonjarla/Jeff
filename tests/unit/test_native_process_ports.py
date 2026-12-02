@@ -78,6 +78,20 @@ def test_real_adapter_finds_its_disposable_listener(
     assert os.getpid() in inventory.data.pids
 
 
+def test_process_census_accepts_more_than_512_processes_but_remains_bounded() -> None:
+    def census(process_count: int) -> bytes:
+        return b"".join(
+            f"p{pid}\0\nfcwd\0n{'/project' if pid == 513 else '/outside'}\0\n".encode()
+            for pid in range(1, process_count + 1)
+        )
+
+    root = Path("/project")
+    assert native._process_candidates(census(513), root) == ({513: root}, 0)
+    assert native._process_candidates(census(1024), root) == ({513: root}, 0)
+    with pytest.raises(native._Unconfirmed):
+        native._process_candidates(census(1025), root)
+
+
 def test_process_list_excludes_outside_and_counts_missing_or_changed_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

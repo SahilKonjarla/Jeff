@@ -104,10 +104,10 @@ def test_stream_reports_speaking_only_after_output_starts() -> None:
     assert rig.pipeline.state is VoiceState.SYNTHESIZING
     stream.started = True
     rig.pipeline.poll(rig.scope)
-    assert rig.pipeline.state is VoiceState.SPEAKING
+    assert rig.pipeline.state.value == VoiceState.SPEAKING.value
     rig.pipeline.stop_speaking()
     stream.stop.assert_called_once()
-    assert rig.pipeline.state is VoiceState.OFF
+    assert rig.pipeline.state.value == VoiceState.OFF.value
     assert rig.pipeline.answer_for(rig.scope) == "The current branch is main."
 
 
@@ -117,13 +117,13 @@ def test_release_then_recognize_then_dispatch_then_speak() -> None:
     assert rig.closed and rig.pipeline.state is VoiceState.RECOGNIZING
     rig.run_next()
     rig.pipeline.poll(rig.scope)
-    assert rig.pipeline.state is VoiceState.ASKING and not rig.spoken
+    assert rig.pipeline.state.value == VoiceState.ASKING.value and not rig.spoken
     rig.run_next()
     rig.pipeline.poll(rig.scope)
-    assert rig.pipeline.state is VoiceState.SPEAKING
+    assert rig.pipeline.state.value == VoiceState.SPEAKING.value
     assert rig.requests == [rig.scope] and rig.spoken == ["The current branch is main."]
     rig.pipeline.cancel()
-    assert rig.player.stopped and rig.pipeline.state is VoiceState.OFF
+    assert rig.player.stopped and rig.pipeline.state.value == VoiceState.OFF.value
 
 
 @pytest.mark.parametrize("text", ["run the tests", "what branch am I on and run the tests", ""])
@@ -303,7 +303,7 @@ def test_synthesis_is_off_loop_and_cancelled_audio_never_plays(cancel: bool) -> 
         play.assert_not_called()
     else:
         play.assert_called_once_with(b"WAV")
-        assert rig.pipeline.state is VoiceState.SPEAKING
+        assert rig.pipeline.state.value == VoiceState.SPEAKING.value
 
 
 def test_branch_adapter_uses_typed_dispatch_and_refuses_mismatched_reply() -> None:

@@ -5,6 +5,7 @@ capture closure or guaranteeing native callback timing.
 """
 
 import ctypes as c
+import sys
 from collections.abc import Callable
 from unittest.mock import Mock
 
@@ -49,8 +50,10 @@ class FakeQueue:
     close_calls = 0
     fail_start = False
     fail_close = False
-    on_prepare: Callable[[], object] = lambda self: None
-    on_close: Callable[[], object] = lambda self: None
+
+    def __init__(self) -> None:
+        self.on_prepare: Callable[[], object] = lambda: None
+        self.on_close: Callable[[], object] = lambda: None
 
     def prepare(self, device: InputDevice) -> None:
         self.device = device
@@ -97,7 +100,7 @@ def test_queue_creation_uses_selected_devices_nominal_rate(
         output.value = rate
 
     monkeypatch.setattr(mac_audio, "_read_property", read_property)
-    monkeypatch.setattr(mac_audio_capture.sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")
     api = Mock()
     api.AudioQueueNewInput.return_value = -50  # Stop at the call boundary; no native audio.
     monkeypatch.setattr(mac_audio_capture, "_audio_toolbox", lambda: api)
@@ -119,7 +122,7 @@ def test_queue_creation_uses_selected_devices_nominal_rate(
 def test_native_callback_buffers_only_opted_in_pcm_and_ignores_stop_callbacks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(mac_audio_capture.sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")
     api = Mock()
     api.AudioQueueEnqueueBuffer.return_value = 0
     monkeypatch.setattr(mac_audio_capture, "_audio_toolbox", lambda: api)
