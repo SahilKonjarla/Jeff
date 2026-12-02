@@ -57,6 +57,7 @@ def build(*, desktop: bool = False) -> Path:
         f"import sys; sys.path[:0] = [{str(_ROOT)!r}, {str(_ROOT / 'src')!r}]; "
         f"from scripts.{module} import main; raise SystemExit({call})"
     )
+    realtime = [str(_ROOT / "scripts/m07_realtime_transport.m")] if desktop else []
     subprocess.run(
         [
             "/usr/bin/clang",
@@ -72,6 +73,7 @@ def build(*, desktop: bool = False) -> Path:
             "-framework",
             "AVFoundation",
             str(_ROOT / "scripts/m07_mic_launcher.m"),
+            *realtime,
             "-o",
             str(binary),
         ],

@@ -1,5 +1,7 @@
 """CLI package extraction preserves lazy registration and operation bindings."""
 
+import json
+from pathlib import Path
 from typing import Never
 from uuid import uuid4
 
@@ -9,7 +11,10 @@ from typer.testing import CliRunner
 from jeff.application.execution import (
     ExecutionCall,
     ExecutionReply,
+    FreshExecutionCall,
+    FreshExecutionReply,
     execution_failure,
+    fresh_execution_failure,
 )
 from jeff.interfaces.cli import create_app
 
@@ -57,6 +62,77 @@ def test_all_command_help_remains_lazy(path: list[str]) -> None:
     )
     result = CliRunner().invoke(app, [*path, "--help"])
     assert result.exit_code == 0, result.exception
+
+
+def test_m07_job_id_and_pending_read_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    instance, project, job = uuid4(), uuid4(), uuid4()
+    calls: list[FreshExecutionCall] = []
+
+    class ProofClient:
+        def fresh(self, call: FreshExecutionCall) -> FreshExecutionReply:
+            calls.append(call)
+            facts = dict(operation=call.operation, request_id=call.request_id, identity=instance)
+            if call.operation == "jobs.list":
+                return FreshExecutionReply.model_validate(
+                    {
+                        **facts,
+                        "ok": True,
+                        "page": {"project_id": project, "canonical_root": tmp_path},
+                    }
+                )
+            if call.operation == "watch.pending":
+                return FreshExecutionReply.model_validate(
+                    {
+                        **facts,
+                        "ok": True,
+                        "watch": {"project_id": project},
+                    }
+                )
+            return FreshExecutionReply.model_validate(
+                {
+                    **facts,
+                    "ok": False,
+                    "error": fresh_execution_failure("execution_not_found"),
+                }
+            )
+
+    app = create_app(forbidden, forbidden, fresh_execution=ProofClient)
+    runner = CliRunner()
+    for args, status in (
+        (
+            [
+                "execution",
+                "jobs",
+                "list",
+                "--kind",
+                "pytest",
+                "--state",
+                "finished",
+                "--limit",
+                "10",
+                "--json",
+            ],
+            0,
+        ),
+        (["tests", "results", str(job), "--json"], 1),
+        (["watch", "pending", "--json"], 0),
+    ):
+        result = runner.invoke(app, args)
+        assert result.exit_code == status, result.exception
+        assert json.loads(result.stdout)
+    listing, result_call, inbox = calls
+    assert (listing.operation, listing.kind_filter, listing.claim_filter, listing.limit) == (
+        "jobs.list",
+        "pytest",
+        "finished",
+        10,
+    )
+    assert result_call.operation == "tests.results" and result_call.job_id == job
+    assert inbox.operation == "watch.pending" and inbox.watch_target is None
+    assert all(call.directory == tmp_path for call in calls)
 
 
 def test_desktop_invokes_only_the_desktop_factory() -> None:

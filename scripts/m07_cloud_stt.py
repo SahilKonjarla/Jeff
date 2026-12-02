@@ -35,8 +35,10 @@ class ProofCloudSTT:
     def available(self) -> bool:
         return self._transport is not None
 
-    def configure(self, mode: SpeechMode, *, opted_in: bool) -> None:
-        policy = SpeechFallbackPolicy(mode, cloud_stt=opted_in and self.available)
+    def configure(self, mode: SpeechMode, *, opted_in: bool, playback: bool = False) -> None:
+        policy = SpeechFallbackPolicy(
+            mode, cloud_stt=opted_in and self.available, cloud_tts=playback
+        )
         with self._lock:
             if self._policy != policy:
                 self._policy = policy

@@ -106,7 +106,29 @@ Jeff does not read tracebacks or report excerpts aloud. The app does not pull mo
 retry in the cloud. **Allow OpenAI transcription fallback** in **Settings → Voice** is
 off by default, limited to the synthetic project, and used only after an eligible local STT failure. Keep it off unless
 you explicitly want OpenAI to receive the whole released clip, including background speech.
-Speech local-only and offline modes block it. Playback still uses local Ollama.
+Speech local-only and offline modes block it. Ollama remains the default for playback.
+A newly built Desktop Proof bundle also offers a separate, default-off **Allow OpenAI playback
+fallback (AI-generated)** setting. It can send only reply text for the synthetic fixture through
+`gpt-realtime-2.1-mini` over the macOS TLS WebSocket transport. It will not switch after
+local audio has started; spoken alerts stay local. Realtime's published default
+abuse-monitoring retention is 30 days.
+
+The live native check reused the same key and returned 1.95 seconds of audio (first PCM
+at 3.23 seconds); the provider transcript matched the fixed test sentence. The operator
+also confirmed in-app fallback and **Stop speaking**. To reproduce that check, replace
+`--local-speech` with `--synthetic-playback-check`. In the sandbox, enable playback
+fallback in Standard mode and ask the branch question. Transcription stays local; one
+eligible fallback can send only the fixed test reply. Quit and relaunch without the flag
+to resume normal proof behavior. The separate standalone diagnostic saved a synthetic
+WAV for verification; ordinary proof playback does not use that diagnostic.
+
+The operator also confirmed a visible and audible reply with off-host links disconnected
+and Speech routing set to Offline. A before/after scan of 930 files in the isolated proof
+and Ollama locations found no new or removed files and no changes in proof storage. Only
+Ollama's active server log changed; its new line contained no test-phrase or payload
+marker. The log did not independently identify the speech requests. This check does not
+cover temporary files removed between snapshots, memory or swap, OS-wide telemetry,
+other Ollama configurations, or provider retention.
 
 For this proof only, put a single `OPENAI_API_KEY` assignment in the checkout’s `.env.local`
 (or `.env` if the local file lacks that key). The file must be owned by you and not readable

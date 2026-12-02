@@ -8,8 +8,10 @@ import json
 import os
 import stat
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from uuid import UUID
 
 from jeff.application.execution import (
@@ -17,13 +19,15 @@ from jeff.application.execution import (
     FreshExecutionReply,
     fresh_execution_failure,
 )
-from jeff.application.speech_fallback import SpeechMode
+from jeff.application.speech_fallback import LocalEngineFailure, SpeechFallbackPolicy, SpeechMode
 from jeff.infrastructure.mac_audio import MicrophonePermission, diagnose_microphone
 from jeff.infrastructure.openai_transcription import TranscriptionTransport
 from jeff.infrastructure.openai_transcription_https import OpenAITranscriptionHTTPS
 from scripts.m07_cloud_stt import ProofCloudSTT
+from scripts.m07_cloud_tts import ProofSpeechOutput
 from scripts.m07_mic_check import PermissionGate, _bundle_request
 from scripts.m07_openai_credential import read_openai_key
+from scripts.m07_openai_realtime import NativeRealtimeSocket, OpenAIRealtimePlayback
 
 
 def _proof_paths(args: list[str]) -> tuple[Path, Path]:
@@ -58,6 +62,12 @@ def _proof_paths(args: list[str]) -> tuple[Path, Path]:
     return data, runtime
 
 
+_PLAYBACK_CHECK_REPLY = (
+    "This is a synthetic playback check. Please press Stop speaking now. "
+    "If playback continues, you will hear this final sentence."
+)
+
+
 def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
     from PySide6 import QtCore, QtWidgets  # type: ignore[import-not-found,unused-ignore]
 
@@ -65,7 +75,8 @@ def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
     if app.platformName() != "cocoa":
         return 1
     args = sys.argv[1:]
-    speech_enabled = len(args) == 3 and args[-1] == "--local-speech"
+    playback_check = len(args) == 3 and args[-1] == "--synthetic-playback-check"
+    speech_enabled = playback_check or (len(args) == 3 and args[-1] == "--local-speech")
     try:
         data, runtime = _proof_paths(args[:-1] if speech_enabled else args)
         gate = PermissionGate(_bundle_request())
@@ -92,7 +103,7 @@ def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
     from jeff.infrastructure.streaming_speech import StreamingPlayback
     from jeff.interfaces.desktop.inbox import InboxResult, request_inbox
     from jeff.interfaces.desktop.session import ConsoleSession
-    from jeff.interfaces.desktop.voice_pipeline import VoicePipeline, spoken_branch
+    from jeff.interfaces.desktop.voice_pipeline import VoicePipeline, VoiceScope, spoken_branch
     from jeff.interfaces.desktop.voice_preview import (
         NO_LIVE_OPTIONS,
         VoiceLiveOptions,
@@ -108,28 +119,82 @@ def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
     ollama, preview_ollama, speaker = OllamaSpeech(), OllamaSpeech(), OllamaSpeech()
     voice = "default"
 
-    def stream_reply(text: str) -> StreamingPlayback:
-        selected = voice
-        return StreamingPlayback(
-            playback_worker,
-            lambda emit: speaker.stream_speech(text, selected, emit),
-            speaker.cancel,
-            MacPCMOutput(),
-        )
-
     root = Path(__file__).resolve().parent.parent
     fixture = root / "examples" / "sandbox-project"
-    if speech_enabled and cloud_transport is None:
+    if playback_check:
+        cloud_transport = None
+    elif speech_enabled and cloud_transport is None:
         cloud_transport = OpenAITranscriptionHTTPS(lambda: read_openai_key(root))
     cloud = ProofCloudSTT(
         cloud_transport, ollama.transcribe, allowed_scope=lambda scope: scope.directory == fixture
     )
+    realtime: OpenAIRealtimePlayback | None = None
+    if speech_enabled:
+        try:
+            socket = NativeRealtimeSocket()
+        except (AttributeError, OSError):
+            pass  # Existing proof bundles lack the optional native entry points.
+        else:
+            realtime = OpenAIRealtimePlayback(socket.connect, lambda: read_openai_key(root))
+
+    check_used = Event()
+
+    def checked_branch(scope: VoiceScope) -> str | None:
+        if playback_check:
+            return _PLAYBACK_CHECK_REPLY if scope.directory == fixture else None
+        return spoken_branch(create_project_client(), scope)
+
+    def stream_reply(text: str, scope: VoiceScope, notification: bool) -> StreamingPlayback:
+        selected = voice
+        cancelled, cloud_attempt = Event(), Event()
+        initial = cloud.policy()
+        fixture_reply = scope.directory == fixture and not notification
+        synthetic_reply = playback_check and fixture_reply and text == _PLAYBACK_CHECK_REPLY
+        fallback = realtime if fixture_reply and (not playback_check or synthetic_reply) else None
+
+        def eligible_policy() -> SpeechFallbackPolicy:
+            current = cloud.policy()
+            if current is not initial or (
+                playback_check and check_used.is_set() and not cloud_attempt.is_set()
+            ):
+                return SpeechFallbackPolicy(SpeechMode.LOCAL_ONLY)
+            return current
+
+        def local(reply: str, emit: Callable[[bytes], None]) -> None:
+            if synthetic_reply and not check_used.is_set():
+                raise LocalEngineFailure("Injected synthetic playback-only failure")
+            speaker.stream_speech(reply, selected, emit)
+
+        def mark_attempt() -> None:
+            if synthetic_reply:
+                check_used.set()
+            cloud_attempt.set()
+
+        policy = ProofSpeechOutput(eligible_policy, local, fallback, on_cloud_attempt=mark_attempt)
+
+        def produce(emit: Callable[[bytes], None]) -> None:
+            policy.speak(
+                text,
+                emit,
+                scope_current=lambda: not cancelled.is_set(),
+                cancelled=cancelled.is_set,
+            )
+
+        return StreamingPlayback(
+            playback_worker,
+            produce,
+            speaker.cancel,
+            MacPCMOutput(),
+            cancelled=cancelled,
+            cloud_attempted=cloud_attempt,
+        )
+
     pipeline = (
         VoicePipeline(
             worker,
             ollama.transcribe,
-            lambda scope: spoken_branch(create_project_client(), scope),
-            stream_speak=stream_reply,
+            checked_branch,
+            stream_scoped=stream_reply,
             cancel_work=ollama.cancel,
             preview_test_intent=True,
             select_failures=lambda scope: console.failure_lookup(scope),
@@ -193,19 +258,40 @@ def main(*, cloud_transport: TranscriptionTransport | None = None) -> int:
             cloud_stt.setChecked(cloud.policy().cloud_stt)
             cloud_stt.setEnabled(cloud.available)
             routes.addWidget(cloud_stt)
+            cloud_tts = QtWidgets.QCheckBox("Allow OpenAI playback fallback (AI-generated)")
+            cloud_tts.setChecked(cloud.policy().cloud_tts)
+            cloud_tts.setEnabled(realtime is not None)
+            if realtime is None:
+                cloud_tts.setToolTip("Rebuild Desktop Proof for native OpenAI playback support.")
+            routes.addWidget(cloud_tts)
             help_text = QtWidgets.QLabel(
-                "Ollama is tried first. In Standard mode only, an eligible local failure "
-                "can send the whole released clip to OpenAI, including background speech. "
-                "Playback stays local."
+                "Ollama is tried first. Standard mode can send the released clip to OpenAI "
+                "for transcription, or the reply text only for playback. OpenAI Realtime "
+                "lists up to 30 days of default abuse-monitoring retention. "
+                "Both fallbacks are off by default. Spoken alerts stay local."
             )
             help_text.setWordWrap(True)
             routes.addWidget(help_text)
+            if playback_check:
+                notice = QtWidgets.QLabel(
+                    "Synthetic playback check: ask the branch question in the sandbox. "
+                    "Transcription stays local. Only one playback attempt can send the test reply."
+                )
+                notice.setWordWrap(True)
+                routes.addWidget(notice)
             layout.addWidget(routing)
 
             def update_route() -> None:
-                cloud.configure(modes[mode.currentIndex()], opted_in=cloud_stt.isChecked())
+                index = mode.currentIndex()
+                if 0 <= index < len(modes):
+                    cloud.configure(
+                        modes[index],
+                        opted_in=cloud_stt.isChecked(),
+                        playback=realtime is not None and cloud_tts.isChecked(),
+                    )
 
             cloud_stt.toggled.connect(update_route)
+            cloud_tts.toggled.connect(update_route)
             mode.currentIndexChanged.connect(update_route)
 
         diagnostics = QtWidgets.QGroupBox("Microphone diagnostics")

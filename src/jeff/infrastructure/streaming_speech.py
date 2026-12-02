@@ -34,18 +34,26 @@ class StreamingPlayback:
         produce: Callable[[Callable[[bytes], None]], None],
         cancel: Callable[[], None],
         output: PCMOutput,
+        *,
+        cancelled: Event | None = None,
+        cloud_attempted: Event | None = None,
     ) -> None:
         self._queue: Queue[bytes] = Queue(maxsize=8)
         self._cancel = cancel
         self._output = output
         self._deadline = monotonic() + _PLAYBACK_SECONDS
-        self._stopped = Event()
+        self._stopped = cancelled if cancelled is not None else Event()
+        self._cloud_attempted = cloud_attempted
         self._active_block: bytes | None = None
         self._future = worker.submit(self._run, produce)
 
     @property
     def started(self) -> bool:
         return self._output.started
+
+    @property
+    def cloud_attempted(self) -> bool:
+        return self._cloud_attempted is not None and self._cloud_attempted.is_set()
 
     def _run(self, produce: Callable[[Callable[[bytes], None]], None]) -> None:
         pending = bytearray()

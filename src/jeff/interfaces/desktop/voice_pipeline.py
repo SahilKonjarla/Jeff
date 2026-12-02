@@ -173,6 +173,7 @@ class VoicePipeline:
         measure: bool = False,
         scoped_recognize: ScopedRecognizer | None = None,
         stream_speak: Callable[[str], StreamingPlayer] | None = None,
+        stream_scoped: Callable[[str, VoiceScope, bool], StreamingPlayer] | None = None,
         clock: Callable[[], float] = monotonic,
     ) -> None:
         self._worker, self._recognize, self._ask, self._speak = worker, recognize, ask, speak
@@ -184,6 +185,7 @@ class VoicePipeline:
         self._measure, self._clock = measure, clock
         self._scoped_recognize = scoped_recognize
         self._stream_speak = stream_speak
+        self._stream_scoped = stream_scoped
         self._stream: StreamingPlayer | None = None
         self._recognition_request: RecognitionRequest | None = None
         self._transcribed: tuple[VoiceScope, bool] | None = None
@@ -247,13 +249,13 @@ class VoicePipeline:
         if (
             self.state not in (VoiceState.OFF, VoiceState.FAILED)
             or not self.can_start
-            or (synthesize is None and self._stream_speak is None)
+            or (synthesize is None and self._stream_speak is None and self._stream_scoped is None)
         ):
             return False
         self._future = None
         self._scope = scope
         self.notification_active = True
-        if self._stream_speak is not None:
+        if self._stream_speak is not None or self._stream_scoped is not None:
             self._start_stream(message)
         elif synthesize is not None:
             self._submit(VoiceState.SYNTHESIZING, synthesize, message)
@@ -392,7 +394,9 @@ class VoicePipeline:
                 self._start_playback(lambda: self._play_bytes(result))
             else:
                 self._reset(VoiceState.FAILED)
-        elif isinstance(result, str) and self._stream_speak is not None:
+        elif isinstance(result, str) and (
+            self._stream_speak is not None or self._stream_scoped is not None
+        ):
             self._start_stream(result)
         elif isinstance(result, str) and self._synthesize is not None:
             self._submit(VoiceState.SYNTHESIZING, self._synthesize, result)
@@ -402,14 +406,26 @@ class VoicePipeline:
             self._reset(VoiceState.FAILED)
 
     def _start_stream(self, text: str) -> None:
-        assert self._stream_speak is not None
         try:
-            self._stream = self._stream_speak(text)
+            if self._stream_scoped is not None and self._scope is not None:
+                self._stream = self._stream_scoped(text, self._scope, self.notification_active)
+            elif self._stream_speak is not None:
+                self._stream = self._stream_speak(text)
+            else:
+                raise ValueError("No scoped speech player")
             self._playback = self._stream
         except Exception:
             self._reset(VoiceState.FAILED)
         else:
             self.state = VoiceState.SYNTHESIZING
+
+    def cloud_playback_label(self, scope: VoiceScope | None) -> str:
+        stream = self._stream
+        if stream is None or scope is None or scope != self._scope:
+            return ""
+        if not getattr(stream, "cloud_attempted", False):
+            return ""
+        return "AI-generated voice · OpenAI" if stream.started else "Trying OpenAI playback…"
 
     @property
     def speech_pending(self) -> bool:

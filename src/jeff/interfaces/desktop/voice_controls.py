@@ -523,6 +523,8 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
                 if pipeline.state is not VoiceState.RECOGNIZING
                 else "Trying OpenAI transcription…"
             )
+        playback_label = pipeline.cloud_playback_label(scope) if pipeline is not None else ""
+        route_label = "\n".join(label for label in (route_label, playback_label) if label)
         self.source.setText(route_label)
         self.source.setVisible(bool(route_label))
 
