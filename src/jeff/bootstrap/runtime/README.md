@@ -34,6 +34,25 @@ and one real pytest job through live logs, report persistence and notification
 ACK. Automatic retention runs on the existing PostgreSQL writer; it defers on
 suspect wall/monotonic clocks and does not retry an uncertain write.
 
+### M08 local pytest summaries
+
+For an isolated PostgreSQL installation already using settings4, an installation
+owner can add `local_reasoning: {port: 11435}` to its private `settings.yaml`
+before explicit startup. This opt-in is cold, does not edit settings, and is not
+available in legacy settings1–3 or the legacy SQLite path. The port must be a
+non-default loopback port. Supply an independently managed, dedicated Ollama
+0.40.19 listener with cloud features disabled, off-host access blocked, and the
+pinned Granite 4.1 3B Q4 model staged. A loopback address does not prove a service
+has no egress. Jeff does not create or contact the listener at startup, install
+models, or manage its lifecycle. The configuration assumes the operator controls
+the listener and its catalog; it does not trust arbitrary local HTTP servers.
+
+Ask `jeff ask "summarize these test failures" --job <job-id> --json` from the
+registered fixture project. The application uses the existing PostgreSQL
+`tests.results` readback, not a second query path or job authority. CLI and daemon
+should match installations when using the new optional request field. Installed
+end-to-end evidence is pending; these are prerequisites, not a setup command.
+
 ### M05 service lifecycle composition
 
 The optional settings4 `service_lifecycle` declaration selects one synthetic `sandbox-project/api` start manifest, pinned Docker executable, private Docker configuration and a separate mode-`0700` Docker HOME parent, and the reviewed non-secret fixture source. Bootstrap checks the binary identity and fixture configuration digest before composing the worker. This does not enable guarded command jobs, contact Docker at startup, or install the PostgreSQL service journal. Service proposals require the explicit two-table journal migration.

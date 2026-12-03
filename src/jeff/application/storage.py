@@ -37,6 +37,7 @@ from jeff.application.history import (
     StreamRead,
 )
 from jeff.application.projects import ErrorData, Failure, ProjectService
+from jeff.application.test_summary import LocalReasoningSettings
 from jeff.domain.projects import Project
 
 SETTINGS_SCHEMA = 3
@@ -157,6 +158,9 @@ class GuardedRuntimeSettings(ConfiguredRuntimeSettings):
         default=None, exclude_if=lambda v: v is None
     )
 
+    local_reasoning: LocalReasoningSettings | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     native_pty: NativePtySettings | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

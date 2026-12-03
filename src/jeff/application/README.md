@@ -152,7 +152,15 @@ Discovery returns a canonical non-bare root without executing user commands. Sto
 
 Success has `ok/data/error`; project data exposes ID/root/config path/registration/created, never arbitrary settings. Status explicitly adds runtime observations. Fixed errors do not forward raw parser/OS/Git details or validation inputs.
 
-Questions accept only case/whitespace-normalized “what branch am I on?”/“what changed?” with optional final `?`; unsupported input is neither echoed nor sent to Git. Git ports return domain values. Application filters both rename sides and JSON-escapes metadata. Changes remain `complete:false`/`visible_clean`, with protected/submodule exclusions; pre-query hidden paths cannot be counted and no full-clean/content-secret-detection claim is made. Observer failures cannot rewrite uncertain work as ordinary success. No model/general execution authority.
+The deterministic Git question service accepts case/whitespace-normalized “what branch am I on?”/“what changed?” with optional final `?`; unsupported input is neither echoed nor sent to Git. Git ports return domain values. Application filters both rename sides and JSON-escapes metadata. Changes remain `complete:false`/`visible_clean`, with protected/submodule exclusions; pre-query hidden paths cannot be counted and no full-clean/content-secret-detection claim is made. Observer failures cannot rewrite uncertain work as ordinary success. No model/general execution authority.
+
+M08's separate read-only summary path (`dispatch/summaries.py`, `test_summary.py`)
+binds one explicit saved pytest job and rechecks the project before returning.
+The provider port receives counts and a finite list of exception categories;
+operator-facing source references come from the report, not the provider. The
+summary and model output are transient and not written to the request ledger.
+Missing or withheld results do not reach the provider. This path cannot propose,
+approve, or start work. See the [CLI example](../../../README.md#pytest-jobs-m04).
 
 ## Identity, admission and evidence
 

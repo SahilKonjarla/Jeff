@@ -1,6 +1,6 @@
 # Jeff
 
-Local, human-supervised developer assistant for **macOS**. Accepted work covers authenticated daemon lifecycle, project/Git questions, durable history, approved Docker and pytest jobs, and the fixed M05 service and terminal fixtures. M05 includes owned service control, an offline image build, and bounded container and native macOS terminals. M06 adds an optional macOS desktop for the same daemon, accepted within the recorded macOS fixture scope. M07 adds local hold-to-talk speech and spoken completion alerts to ordinary Desktop. The isolated [Desktop Proof](scripts/README.md#m07-isolated-desktop-proof-operator-only) additionally exercises opt-in cloud speech. Reasoning models and Pi/MCP/SSH integration have not started.
+Local, human-supervised developer assistant for **macOS**. Accepted work covers authenticated daemon lifecycle, project/Git questions, durable history, approved Docker and pytest jobs, and the fixed M05 service and terminal fixtures. M05 includes owned service control, an offline image build, and bounded container and native macOS terminals. M06 adds an optional macOS desktop for the same daemon, accepted within the recorded macOS fixture scope. M07 adds local hold-to-talk speech and spoken completion alerts to ordinary Desktop. The isolated [Desktop Proof](scripts/README.md#m07-isolated-desktop-proof-operator-only) additionally exercises opt-in cloud speech. M08 adds an opt-in local pytest-summary route; Pi/MCP/SSH integration has not started.
 
 Docker is the backend for explicitly declared application jobs, not a replacement for the native Jeff daemon or permission to containerize development checks. Linux Jeff client/runtime compatibility is out of scope. [Source map](src/README.md), [CLI contract and uncertainty guidance](src/jeff/interfaces/README.md), [test map](tests/README.md).
 
@@ -157,6 +157,18 @@ Approve and start it separately. Retry requires the same pinned image, execution
 profile and input bytes; to test changed source, propose a fresh `jeff tests run`.
 Version 1 reports are still readable but cannot be used to propose retries.
 
+The M08 local summary is a separate, read-only `ask` route:
+
+```bash
+jeff ask "summarize these test failures" --job <job-id> --json
+```
+
+It never infers the latest job. Jeff displays the saved counts and references
+separately from the model's wording. Only counts and allowlisted exception types
+are sent to the pinned local model, not logs, paths, or traceback text. This
+slice requires an [explicit isolated Ollama configuration](src/jeff/bootstrap/runtime/README.md#m08-local-pytest-summaries)
+and does not start Ollama or use cloud. Branch/change answers remain model-free.
+
 Use `jeff watch job <job-id>` to register a watch in the current project, then
 `jeff watch pending` to read terminal notifications. `jeff watch ack <notification-id>`
 acknowledges one notification. Reading does not acknowledge it: until acknowledged,
@@ -195,7 +207,7 @@ Choose the project deliberately; the path above is illustrative. Start/stop/doct
 
 Init preserves stable repository-root identity and private configuration. Registration is not branch-specific. Unsafe/tracked/moved configuration refuses; never delete state to repeat a test. YAML/ignore/SQL publication is not one atomic transaction. Private absolute `JEFF_DATA_DIR` and `JEFF_RUNTIME_DIR` overrides select locations, not credentials or authority; use them consistently. Agents need approved synthetic fixtures rather than default user state.
 
-Questions are deterministic and model-free. Change answers expose filtered metadata, not raw diff/file contents or complete-clean proof. Protected paths/submodules and filter-backed change reads refuse or are excluded; fixed Git argv does not permit arbitrary commands. [Git boundary](src/jeff/integrations/git/README.md).
+Git questions are deterministic and model-free. Change answers expose filtered metadata, not raw diff/file contents or complete-clean proof. Protected paths/submodules and filter-backed change reads refuse or are excluded; fixed Git argv does not permit arbitrary commands. [Git boundary](src/jeff/integrations/git/README.md).
 
 History/debug reads are project-scoped, bounded and preserve unknown/retired distinctions. Debug selects accepted init/ask requests, not arbitrary latest completions. Event subscriptions are an installed-client API, not a follow/watch CLI. Doctor is read-only: no autostart, repair, migration, live SQL reader or secret dump. [Runtime contracts](src/jeff/application/runtime/README.md), [diagnostics](src/jeff/infrastructure/runtime_diagnostics/README.md).
 

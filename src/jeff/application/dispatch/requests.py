@@ -38,6 +38,7 @@ class ProjectCall(ProjectScope):
         "service.lifecycle",
     ]
     question: str | None = Field(default=None, max_length=65536)
+    summary_job_id: UUID | None = Field(default=None, exclude_if=lambda v: v is None)
     compose_service: ComposeName | None = Field(default=None, exclude_if=lambda v: v is None)
     service_command: ServiceCommand | None = Field(default=None, exclude_if=lambda v: v is None)
 
@@ -45,6 +46,8 @@ class ProjectCall(ProjectScope):
     def question_only_for_ask(self) -> Self:
         if (self.operation == "ask") != (self.question is not None):
             raise ValueError("Only ask carries a transient question.")
+        if self.summary_job_id is not None and self.operation != "ask":
+            raise ValueError("Only ask can select a summary job.")
         if (self.operation == "docker.logs") != (self.compose_service is not None):
             raise ValueError("Only Docker logs requires a service name.")
         if (self.operation == "service.lifecycle") != (self.service_command is not None):

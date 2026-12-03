@@ -186,7 +186,7 @@ def test_rpc_discriminated_union_preserves_legacy_schema() -> None:
         "service.lifecycle",
     ):
         props["operation"]["enum"].remove(operation)
-    del props["compose_service"], props["service_command"]
+    del props["compose_service"], props["service_command"], props["summary_job_id"]
     assert _digest(schema) == SCHEMA_DIGEST
 
 

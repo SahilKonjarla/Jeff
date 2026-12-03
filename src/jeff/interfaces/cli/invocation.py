@@ -13,6 +13,7 @@ from jeff.application.process_ports import ProcessListSuccess, ProcessPortsSucce
 from jeff.application.projects import ErrorData, Failure, Success
 from jeff.application.questions import QuestionSuccess
 from jeff.application.runtime import ControlFault, control_failure
+from jeff.application.test_summary import TestSummarySuccess
 
 from .rendering import render
 
@@ -30,6 +31,7 @@ def invoke(
         | ProcessListSuccess
         | ServiceCommandSuccess
         | ExecutionSuccess
+        | TestSummarySuccess
         | Failure,
     ],
     json_output: bool,

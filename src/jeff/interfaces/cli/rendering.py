@@ -20,6 +20,7 @@ from jeff.application.process_ports import ProcessListSuccess, ProcessPortsSucce
 from jeff.application.projects import Failure, Success
 from jeff.application.questions import BranchAnswer, ChangesAnswer, QuestionSuccess
 from jeff.application.runtime import ControlSuccess
+from jeff.application.test_summary import TestSummarySuccess
 from jeff.domain.repository import escape_metadata
 
 
@@ -36,6 +37,7 @@ def render(
     | ServiceCommandSuccess
     | DoctorResult
     | ExecutionSuccess
+    | TestSummarySuccess
     | Failure,
     json_output: bool,
 ) -> None:
@@ -185,6 +187,15 @@ def render(
                         )
         if result.data.ambiguous:
             typer.echo("Some Compose candidates could not be attributed to this fixture.")
+    elif isinstance(result, TestSummarySuccess):
+        summary = result.data
+        typer.echo(f"Project: {summary.project_id}\nJob: {summary.job_id}")
+        typer.echo(f"Saved pytest report: {summary.passed} passed, {summary.failed} failed")
+        for ref in summary.references:
+            typer.echo(f"{ref.path}:{ref.line} {ref.node_id}")
+        if summary.omitted_failures:
+            typer.echo(f"Additional failures omitted: {summary.omitted_failures}")
+        typer.echo(f"Local model summary ({summary.model}): {summary.summary}")
     elif result.ok:
         data = result.data
         typer.echo(f"Project: {data.project_id}\nRoot: {escape_metadata(data.root)}")

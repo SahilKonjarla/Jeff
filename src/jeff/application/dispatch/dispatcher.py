@@ -36,9 +36,10 @@ from jeff.application.storage import (
     StorageFault,
     storage_failure,
 )
+from jeff.application.test_summary import TestSummaries, TestSummarySuccess, summary_intent
 from jeff.domain.projects import Project
 
-from . import evidence
+from . import evidence, summaries
 from .failures import dispatch_failure
 from .observation import _RequestObserver
 from .ports import DispatchStore
@@ -63,7 +64,9 @@ class ProjectDispatcher:
         process_list: ProcessListReader | None = None,
         compose_logs: ComposeLogsReader | None = None,
         service_commands: ServiceCommands | None = None,
+        test_summaries: TestSummaries | None = None,
     ) -> None:
+        self.test_summaries = test_summaries
         self.compose_status = compose_status
         self.compose_logs = compose_logs
         self.service_commands = service_commands
@@ -138,6 +141,7 @@ class ProjectDispatcher:
             | ProcessPortsSuccess
             | ProcessListSuccess
             | ServiceCommandSuccess
+            | TestSummarySuccess
             | Failure,
             accepted: bool | None = False,
             receipt: Receipt | None = None,
@@ -150,6 +154,10 @@ class ProjectDispatcher:
                 receipt=receipt,
             )
 
+        if call.operation == "ask" and (
+            call.summary_job_id is not None or summary_intent(call.question or "")
+        ):
+            return reply(summaries.summarize(self, call, absolute_deadline))
         if call.operation == "config":
             return reply(self._config(call, absolute_deadline))
         if call.operation == "service.lifecycle":

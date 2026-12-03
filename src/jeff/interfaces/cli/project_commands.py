@@ -2,7 +2,8 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
+from uuid import UUID
 
 import typer
 
@@ -12,6 +13,7 @@ from jeff.application.dispatch import ProjectCall, ProjectClient
 from jeff.application.process_ports import ProcessListSuccess, ProcessPortsSuccess
 from jeff.application.projects import Failure, Success
 from jeff.application.questions import QuestionSuccess
+from jeff.application.test_summary import TestSummarySuccess
 
 from . import service_commands
 from .invocation import invoke
@@ -32,6 +34,7 @@ def register(
         question: str | None = None,
         *,
         compose_service: str | None = None,
+        summary_job_id: UUID | None = None,
     ) -> None:
         def dispatch(
             directory: Path,
@@ -43,6 +46,7 @@ def register(
             | ProcessPortsSuccess
             | ProcessListSuccess
             | ServiceCommandSuccess
+            | TestSummarySuccess
             | Failure
         ):
             call = ProjectCall(
@@ -50,6 +54,7 @@ def register(
                 directory=directory,
                 question=question,
                 compose_service=compose_service,
+                summary_job_id=summary_job_id,
             )
             reply = client().execute(call)
             # Correlation belongs on stderr, preserving the established JSON body.
@@ -142,16 +147,20 @@ def register(
 
     @app.command("ask")
     def ask(
-        question: str = typer.Argument(..., help="A supported branch or change question."),
+        question: str = typer.Argument(..., help="A supported Git or pytest question."),
         json_output: bool = typer.Option(
             False, "--json", help="Print a typed JSON result or error."
         ),
+        job: Annotated[
+            UUID | None, typer.Option("--job", help="Saved pytest job to summarize.")
+        ] = None,
     ) -> None:
-        """Answer branch/change questions deterministically, without models or Git writes."""
+        """Answer Git questions, or summarize one saved pytest job using local reasoning."""
         if (
-            latest_pytest is not None
+            job is None
+            and latest_pytest is not None
             and " ".join(question.strip().lower().removesuffix("?").split()) == "what failed"
         ):
             latest_pytest(json_output)
             return
-        execute("ask", json_output, question)
+        execute("ask", json_output, question, summary_job_id=job)

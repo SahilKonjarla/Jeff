@@ -33,7 +33,9 @@ from jeff.application.runtime import (
     StartupResult,
 )
 from jeff.application.storage import GuardedRuntimeSettings, StorageFault
+from jeff.application.test_summary import LocalReasoningSettings, TestSummaries
 from jeff.infrastructure.native_process_ports import read_process_list, read_process_ports
+from jeff.infrastructure.ollama_reasoning import OllamaReasoning
 from jeff.infrastructure.postgres_execution_actor import PostgresExecutionActor
 from jeff.infrastructure.postgres_project_actor import PostgresProjectActor
 from jeff.infrastructure.postgres_storage import PostgresStorage
@@ -130,9 +132,10 @@ async def serve_postgres(
     logs_reader: ComposeLogsReader | None = None
     services: ComposedServiceLifecycle | None = None
     native_pty: NativePtySettings | None = None
+    local_reasoning: LocalReasoningSettings | None = None
 
     def actor_for_password() -> PostgresProjectActor:
-        nonlocal compose_reader, logs_reader, services, native_pty
+        nonlocal compose_reader, logs_reader, services, native_pty, local_reasoning
         try:
             raw = sys.stdin.buffer.read(513)
             sys.stdin.close()
@@ -159,7 +162,9 @@ async def serve_postgres(
         if isinstance(settings, GuardedRuntimeSettings) and settings.compose_status is not None:
             compose_reader = compose_status_reader(settings.compose_status)
             logs_reader = compose_logs_reader(settings.compose_status)
-        native_pty = settings.native_pty if isinstance(settings, GuardedRuntimeSettings) else None
+        if isinstance(settings, GuardedRuntimeSettings):
+            native_pty = settings.native_pty
+            local_reasoning = settings.local_reasoning
         if isinstance(settings, GuardedRuntimeSettings) and (
             settings.backend is not None
             or settings.service_lifecycle is not None
@@ -210,7 +215,8 @@ async def serve_postgres(
     projects = _runtime.ProjectService(
         _runtime.GitProjectDiscovery(process_runner=runner), _runtime.FileProjectStore()
     )
-    fresh: FreshExecutionService = PostgresReadback(projects, actor, identity.instance_id)
+    readback = PostgresReadback(projects, actor, identity.instance_id)
+    fresh: FreshExecutionService = readback
     inspection_only = True
     configured = None
     if isinstance(actor, PostgresExecutionActor) and actor.execution_backend is not None:
@@ -234,6 +240,11 @@ async def serve_postgres(
             process_ports=read_process_ports,
             process_list=read_process_list,
             service_commands=services.commands if services is not None else None,
+            test_summaries=(
+                TestSummaries(readback, OllamaReasoning(local_reasoning), identity.instance_id)
+                if local_reasoning is not None
+                else None
+            ),
         ),
         fresh=fresh,
         inspection_only=inspection_only,

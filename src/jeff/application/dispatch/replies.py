@@ -13,6 +13,7 @@ from jeff.application.projects import Failure, Success
 from jeff.application.questions import QuestionSuccess
 from jeff.application.runtime import PROTOCOL_REVISION, RuntimeIdentityData
 from jeff.application.storage import Receipt
+from jeff.application.test_summary import TestSummarySuccess
 
 from .scope import _DispatchModel
 
@@ -81,6 +82,7 @@ class DispatchReply(_DispatchModel):
         | ProcessPortsSuccess
         | ProcessListSuccess
         | ServiceCommandSuccess
+        | TestSummarySuccess
         | Failure
     )
     receipt: Receipt | None = None

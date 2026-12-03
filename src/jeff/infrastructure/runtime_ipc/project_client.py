@@ -44,6 +44,7 @@ from jeff.application.runtime import (
     RuntimeLayout,
     control_failure,
 )
+from jeff.application.test_summary import TestSummarySuccess
 from jeff.infrastructure.runtime_state import RuntimeStateStore
 
 from .. import runtime_ipc as ipc
@@ -279,6 +280,20 @@ class RuntimeProjectClient:
                 reply = self._exchange(connection, request, DispatchReply)
                 if reply.request_id != call.request_id or reply.identity != connection.identity:
                     raise ControlFault("runtime_ownership_unconfirmed")
+                if isinstance(reply.result, TestSummarySuccess):
+                    data = reply.result.data
+                    if (
+                        data.job_id != call.summary_job_id
+                        or call.operation != "ask"
+                        or (
+                            call.expected_project_id is not None
+                            and data.project_id != str(call.expected_project_id)
+                        )
+                        or (
+                            call.expected_root is not None and Path(data.root) != call.expected_root
+                        )
+                    ):
+                        raise ControlFault("runtime_ownership_unconfirmed")
                 return reply
             except (OSError, ControlFault):
                 return DispatchReply(

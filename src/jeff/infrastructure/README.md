@@ -2,6 +2,17 @@
 
 Owns concrete project files, private runtime state, native/authenticated IPC, lifecycle, SQL, committed event delivery and diagnostics. Depends inward on application/domain plus stdlib/PyYAML; no bootstrap/client policy or sibling integration calls. M02 is delivered/accepted on Mac. M03's opt-in public Docker execution is wired through bootstrap/application ports, with selected source/installed/manual proofs and explicit Step3 acceptance; whole Phase3 is now explicitly accepted after the later gap proofs. Earlier Phase4 source-only checkpoints below retain their original limits; current guarded installed/native/operator acceptance is complete, without a new full-suite/CI or universal isolation claim. This is not universal isolation proof or a general native sandbox rewrite. Linux Jeff client/runtime compatibility is out of scope. [Tier map](../README.md).
 
+## M08 local reasoning adapter
+
+`ollama_reasoning.py` provides the application summary port. It checks the pinned
+Granite manifest on the configured dedicated IPv4 loopback listener before
+sending allowlisted facts. It admits one inference at a time; request deadline
+enforcement tears down the client socket, not the Ollama process. Provider
+errors and invalid output are fixed application failures, not automatic retries
+or fallbacks. No SDK, provider credentials, proxy, redirects, raw report text,
+or persistence is used. Runtime setup is owned by
+[bootstrap](../bootstrap/runtime/README.md#m08-local-pytest-summaries).
+
 ## Native process and loopback port observations
 
 `jeff process list --json` reports same-user macOS PIDs with corroborated working directories under the registered project, independent of listener presence. It does not expose working directories or arguments. A process can be absent from the OS observations entirely; the unconfirmed count covers only candidates with missing or changing evidence in those observations.

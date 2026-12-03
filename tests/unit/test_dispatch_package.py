@@ -114,6 +114,7 @@ def test_dispatch_model_schemas_match_current_runtime_contract() -> None:
             del (
                 props["compose_service"],
                 props["service_command"],
+                props["summary_job_id"],
                 schema["$defs"]["ServiceCommand"],
             )
             if not schema["$defs"]:
@@ -128,7 +129,11 @@ def test_dispatch_model_schemas_match_current_runtime_contract() -> None:
             schema["properties"]["result"]["anyOf"].remove(
                 {"$ref": "#/$defs/ServiceCommandSuccess"}
             )
+            schema["properties"]["result"]["anyOf"].remove({"$ref": "#/$defs/TestSummarySuccess"})
             for added in (
+                "SummaryReference",
+                "TestSummaryAnswer",
+                "TestSummarySuccess",
                 "NativeListener",
                 "ProcessPortsData",
                 "ProcessPortsSuccess",
@@ -170,6 +175,7 @@ def test_public_service_signatures_remain_identical() -> None:
         ", compose_logs: jeff.application.compose_status.ComposeLogsReader | None = None",
         ", service_commands: jeff.application.compose_service_commands.ServiceCommands"
         " | None = None",
+        ", test_summaries: jeff.application.test_summary.TestSummaries | None = None",
     ):
         assert addition in signatures[key]
         signatures[key] = signatures[key].replace(addition, "")
