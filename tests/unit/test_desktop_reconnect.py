@@ -1,15 +1,25 @@
 """Reconnect verifies the selected scope without replaying a mutation."""
 
+from concurrent.futures import Future
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import UUID, uuid4
 
+import pytest
+
 from jeff.application.dispatch import DispatchReply, ProjectCall, ProjectClient
-from jeff.application.execution import FreshExecutionCall, FreshExecutionClient, FreshExecutionReply
+from jeff.application.execution import (
+    FreshExecutionCall,
+    FreshExecutionClient,
+    FreshExecutionReply,
+    FreshExecutionView,
+)
 from jeff.application.execution.watch import WatchInbox
 from jeff.application.projects import ProjectData, Success
 from jeff.application.runtime import ControlSuccess, RuntimeControl, RuntimeIdentityData
-from jeff.interfaces.desktop.session import ConsoleSession
+from jeff.interfaces.desktop.pytest_followup import SelectedPytest
+from jeff.interfaces.desktop.session import ConsoleSession, Observation, ProjectAnswer
+from jeff.interfaces.desktop.voice_pipeline import VoiceScope
 
 
 def test_reconnect_reads_scope_on_new_daemon_and_rejects_mixed_reply(tmp_path: Path) -> None:
@@ -84,3 +94,51 @@ def test_reconnect_reads_scope_on_new_daemon_and_rejects_mixed_reply(tmp_path: P
     assert execution.fresh.call_count == 1
     control.start.assert_not_called()
     control.stop.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["project", "disconnect", "daemon"])
+def test_window_clears_selection_and_discards_late_summary(tmp_path: Path, change: str) -> None:
+    pytest.importorskip("PySide6.QtWidgets")
+    from jeff.interfaces.desktop.window import ConsoleWindow
+
+    project, daemon, job = uuid4(), uuid4(), uuid4()
+    scope = VoiceScope(tmp_path, project, daemon)
+    window = ConsoleWindow.__new__(ConsoleWindow)
+    window.project = tmp_path
+    window.connected, window.project_id, window.daemon_id = True, project, daemon
+    window.can_propose = True
+    window.job_target = None
+    window.proposal_uncertain = False
+    view = Mock(spec=FreshExecutionView)
+    view.job_id = job
+    window.pytest_selection = SelectedPytest(scope, view, True)
+    window.connection = Mock()
+    window.voice = Mock()
+    window.notification_poll = Mock()
+    window.stale = Mock()
+    window.job_stale = Mock()
+    window.answer = Mock()
+    window.job_answer = Mock()
+    window.close_inbox = Mock()  # type: ignore[method-assign]
+    window.sync_buttons = Mock()  # type: ignore[method-assign]
+    window.timer = Mock()
+    window.pending_job = False
+    selected = window.voice_scope()
+    assert selected == VoiceScope(tmp_path, project, daemon, job)
+    connected = change != "disconnect"
+    window.apply_observation(
+        Observation(
+            connected,
+            "connection changed",
+            connected,
+            uuid4() if change == "daemon" else daemon if connected else None,
+            uuid4() if change == "project" else project if connected else None,
+        )
+    )
+    assert window.pytest_selection is None
+    late: Future[Observation | ProjectAnswer] = Future()
+    late.set_result(ProjectAnswer("Must not display", target_scope=selected))
+    window.pending = late
+    window.collect()
+    assert window.pending is None
+    window.answer.setPlainText.assert_not_called()

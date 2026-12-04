@@ -25,6 +25,7 @@ from .lifecycle import DesktopControls
 from .log_follow import LogFollow
 from .log_window import build_job_logs
 from .notification_poll import NotificationPoll
+from .pytest_followup import SelectedPytest
 from .review import review_summary
 from .review_window import choose_review
 from .session import (
@@ -67,6 +68,7 @@ class ConsoleWindow:
         self.review: PendingReview | None = None
         self.approved_run: PendingReview | None = None
         self.job_target: PendingReview | None = None
+        self.pytest_selection: SelectedPytest | None = None
         self.pending: Future[Observation | ProjectAnswer] | None = None
         self.pending_job = False
         self.inbox_panel: tuple[QtWidgets.QWidget, Callable[[], None]] | None = None
@@ -95,6 +97,34 @@ class ConsoleWindow:
         self.ask = QtWidgets.QPushButton("What branch am I on?")
         self.ask.clicked.connect(self.ask_branch)
         self.workspace.console.addWidget(self.ask)
+        self.summary_selection = QtWidgets.QLabel("No saved pytest job selected.")
+        self.summary_selection.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.summary_selection.setWordWrap(True)
+        self.workspace.console.addWidget(self.summary_selection)
+        followup = QtWidgets.QHBoxLayout()
+        self.select_saved_job = QtWidgets.QPushButton("Select saved pytest job…")
+        self.select_saved_job.clicked.connect(self.select_summary_job)
+        followup.addWidget(self.select_saved_job)
+        self.ask_summary = QtWidgets.QPushButton("Summarize these test failures")
+        self.ask_summary.clicked.connect(self.ask_pytest_summary)
+        followup.addWidget(self.ask_summary)
+        self.retry_failed = QtWidgets.QPushButton("Request failed-test retry")
+        self.retry_failed.setToolTip(
+            "Request review for the selected report; does not approve or start."
+        )
+        self.retry_failed.clicked.connect(self.retry_selected_pytest)
+        followup.addWidget(self.retry_failed)
+        self.workspace.console.addLayout(followup)
+        summary_available = (
+            self.session.execution is not None and self.session.voice_review is not None
+        )
+        for control in (
+            self.summary_selection,
+            self.select_saved_job,
+            self.ask_summary,
+            self.retry_failed,
+        ):
+            control.setVisible(summary_available)
         actions = QtWidgets.QHBoxLayout()
         self.request_tests = QtWidgets.QPushButton("Request pytest run…")
         self.request_tests.clicked.connect(self.request_pytest)
@@ -134,6 +164,7 @@ class ConsoleWindow:
             scope=self.voice_scope,
             propose=self.request_voice_pytest if self.session.voice_proposal is not None else None,
             select_failures=self.failure_lookup if self.session.voice_review is not None else None,
+            select_summary=self.summary_lookup if summary_available else None,
             quiet=self.notification_poll.quiet.isChecked,
             spoken_notifications=spoken_notifications,
             live=voice_live,
@@ -208,7 +239,11 @@ class ConsoleWindow:
 
     def voice_scope(self) -> VoiceScope | None:
         if self.connected and self.project and self.project_id and self.daemon_id:
-            return VoiceScope(self.project, self.project_id, self.daemon_id)
+            base = VoiceScope(self.project, self.project_id, self.daemon_id)
+            selected = self.pytest_selection
+            if selected is not None and selected.scope == base:
+                return replace(base, summary_job_id=selected.job_id)
+            return base
         return None
 
     def sync_buttons(self) -> None:
@@ -228,6 +263,27 @@ class ConsoleWindow:
             proposal_ready and self.session.voice_proposal is not None
         )
         self.ask.setEnabled(project_ready)
+        scope = self.voice_scope()
+        selected_job = scope.summary_job_id if scope is not None else None
+        self.select_saved_job.setEnabled(
+            project_ready
+            and self.session.execution is not None
+            and self.session.voice_review is not None
+        )
+        self.ask_summary.setEnabled(project_ready and selected_job is not None)
+        self.retry_failed.setEnabled(
+            proposal_ready
+            and selected_job is not None
+            and self.pytest_selection is not None
+            and self.pytest_selection.retry_available
+            and self.session.execution is not None
+            and self.session.voice_review is not None
+        )
+        self.summary_selection.setText(
+            f"Selected saved pytest job: {selected_job}"
+            if selected_job is not None
+            else "No saved pytest job selected."
+        )
         has_execution = self.session.execution is not None
         can_review = has_execution or self.session.voice_review is not None
         self.review_proposal.setEnabled(
@@ -288,6 +344,7 @@ class ConsoleWindow:
         self.notification_poll.reset()
         self.review = None
         self.approved_run = None
+        self.pytest_selection = None
         self.stale.setVisible(bool(self.answer.toPlainText()))
         self.job_stale.setVisible(bool(self.job_answer.toPlainText()))
         self.close_inbox()
@@ -318,6 +375,49 @@ class ConsoleWindow:
         if project is not None and self.ask.isEnabled():
             self.answer.setPlainText("Waiting for Jeff…")
             self.submit(lambda: self.session.branch(project))
+
+    def select_summary_job(self) -> None:
+        scope = self.voice_scope()
+        if scope is None or not self.select_saved_job.isEnabled():
+            return
+        current = scope.summary_job_id or (self.job_target.view.job_id if self.job_target else None)
+        text, chosen = QtWidgets.QInputDialog.getText(
+            self.window,
+            "Select saved pytest job",
+            "Exact job ID:",
+            text=str(current) if current is not None else "",
+        )
+        if not chosen or self.voice_scope() != scope:
+            return
+        try:
+            job_id = UUID(text.strip())
+        except ValueError:
+            self.answer.setPlainText("Enter a valid saved job ID. No selection changed.")
+            return
+        self.pytest_selection = None
+        base = replace(scope, summary_job_id=None)
+        self.answer.setPlainText("Verifying the selected saved job…")
+        self.submit(lambda: self.session.select_saved_pytest(base, job_id))
+
+    def ask_pytest_summary(self) -> None:
+        scope = self.voice_scope()
+        if scope is not None and scope.summary_job_id is not None and self.ask_summary.isEnabled():
+            self.answer.setPlainText("Summarizing the selected saved job…")
+            self.submit(lambda: self.session.summarize_pytest(scope))
+
+    def summary_lookup(self, scope: VoiceScope) -> Callable[[], str] | None:
+        if self.voice_scope() != scope or scope.summary_job_id is None:
+            return None
+        return lambda: self.session.summarize_pytest(scope, spoken=True).message
+
+    def retry_selected_pytest(self) -> None:
+        scope, selection = self.voice_scope(), self.pytest_selection
+        if scope is None or selection is None or not self.retry_failed.isEnabled():
+            return
+        self.review = self.approved_run = None
+        self.workspace.tabs.setCurrentWidget(self.workspace.jobs_page)
+        self.job_answer.setPlainText("Requesting a failed-test retry proposal…")
+        self.submit(lambda: self.session.request_failed_retry(scope, selection), job=True)
 
     def request_voice_pytest(self, intent: VoiceTestIntent) -> bool:
         if (
@@ -404,6 +504,12 @@ class ConsoleWindow:
 
     def failure_lookup(self, scope: VoiceScope) -> Callable[[], str | None] | None:
         target = self.job_target
+        if (
+            self.pytest_selection is not None
+            and self.pytest_selection.job_id == scope.summary_job_id
+        ):
+            selected = self.pytest_selection
+            target = PendingReview(selected.view, selected.scope.daemon_id)
         request = self.session.voice_review
         if (
             target is None
@@ -493,6 +599,8 @@ class ConsoleWindow:
         else:
             if isinstance(result, Observation):
                 self.apply_observation(result)
+            elif result.target_scope is not None and result.target_scope != self.voice_scope():
+                self.proposal_uncertain |= result.proposal_uncertain or result.review is not None
             else:
                 output.setPlainText(result.message)
                 stale.hide()
@@ -504,6 +612,8 @@ class ConsoleWindow:
                     self.connection.setText("Connection unconfirmed — refresh to continue")
                     self.mark_connection_stale()
                 else:
+                    if result.selection is not None:
+                        self.pytest_selection = result.selection
                     if result.review is not None:
                         self.review = result.review
                     if result.approved_run is not None:

@@ -15,7 +15,6 @@ from jeff.application.execution import (
     FreshExecutionCall,
     FreshExecutionClient,
     FreshExecutionReply,
-    FreshExecutionView,
 )
 from jeff.application.execution.pytest_report import PYTEST_RUNNER_ARGV
 from jeff.application.projects import Failure, Success
@@ -24,19 +23,14 @@ from jeff.application.runtime import ControlFault, RuntimeControl, control_failu
 from jeff.domain.execution import AuthorityState
 
 from .inbox import request_inbox
+from .pytest_followup import SelectedPytest, followup_retry, followup_selection, followup_summary
+from .session_replies import PendingReview as PendingReview
+from .session_replies import ProjectAnswer as ProjectAnswer
 from .voice_pipeline import VoiceScope
 
 PYTEST_PROFILE = "pytest"
 PYTEST_INPUTS = ("service.py", "test_service.py")
 ReviewDecision = Literal["approve", "deny"]
-
-
-@dataclass(frozen=True)
-class PendingReview:
-    """Exact daemon facts shown to the operator, tied to the issuing instance."""
-
-    view: FreshExecutionView
-    daemon_id: UUID
 
 
 @dataclass(frozen=True)
@@ -49,17 +43,6 @@ class Observation:
     daemon_id: UUID | None = None
     project_id: UUID | None = None
     stopped: bool = False
-
-
-@dataclass(frozen=True)
-class ProjectAnswer:
-    """Plain-text presentation plus any exact review the window may offer next."""
-
-    message: str
-    refresh_needed: bool = False
-    proposal_uncertain: bool = False
-    review: PendingReview | None = None
-    approved_run: PendingReview | None = None
 
 
 @dataclass(frozen=True)
@@ -212,11 +195,11 @@ class ConsoleSession:
         )
 
     def _fresh_for_review(self, call: FreshExecutionCall, daemon_id: UUID) -> FreshExecutionReply:
+        if self.voice_review is not None:
+            return self.voice_review(call, daemon_id)
         if self.execution is not None:
             return self.execution().fresh(call)
-        if self.voice_review is None:
-            raise ValueError("No client available for this review")
-        return self.voice_review(call, daemon_id)
+        raise ValueError("No client available for this review")
 
     def decide(self, review: PendingReview, decision: ReviewDecision) -> ProjectAnswer:
         """Submit the immutable displayed review once through the daemon's decision gate."""
@@ -409,6 +392,15 @@ class ConsoleSession:
                     f"{failure.node_id} ({failure.path}:{failure.line})\n{failure.excerpt}"
                 )
         return ProjectAnswer("\n".join(facts))
+
+    def select_saved_pytest(self, scope: VoiceScope, job_id: UUID) -> ProjectAnswer:
+        return followup_selection(self.voice_review, scope, job_id)
+
+    def summarize_pytest(self, scope: VoiceScope, *, spoken: bool = False) -> ProjectAnswer:
+        return followup_summary(self.client, scope, spoken=spoken)
+
+    def request_failed_retry(self, scope: VoiceScope, selection: SelectedPytest) -> ProjectAnswer:
+        return followup_retry(self.voice_review, scope, selection)
 
     def branch(self, directory: Path) -> ProjectAnswer:
         """Ask via the dispatcher; never read Git locally if the daemon cannot answer."""

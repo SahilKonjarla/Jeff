@@ -5,6 +5,7 @@ while requiring the same immutable approval digest and explicit Start.
 """
 
 from contextlib import nullcontext
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event, get_ident
@@ -27,6 +28,7 @@ from jeff.application.execution import (
     PreparedInputs,
     fresh_execution_failure,
 )
+from jeff.application.execution.guard_execution import GuardedExecutionManifest
 from jeff.application.execution.pytest_report import PYTEST_RUNNER_ARGV
 from jeff.application.questions import BranchAnswer, BranchData, QuestionSuccess
 from jeff.application.runtime import (
@@ -34,11 +36,111 @@ from jeff.application.runtime import (
     RuntimeControl,
     RuntimeIdentityData,
 )
+from jeff.application.test_summary import SummaryReference
+from jeff.application.test_summary import TestSummaryAnswer as SummaryAnswer
+from jeff.application.test_summary import TestSummarySuccess as SummarySuccess
 from jeff.domain.execution import AuthorityState
 from jeff.infrastructure.runtime_ipc.project_client import RuntimeProjectClient, fresh_for_instance
+from jeff.interfaces.desktop.pytest_followup import SelectedPytest
 from jeff.interfaces.desktop.review import review_summary
 from jeff.interfaces.desktop.session import ConsoleSession
 from jeff.interfaces.desktop.voice_pipeline import VoiceScope, spoken_test_failures
+
+
+@pytest.mark.parametrize("mismatch", [None, "daemon", "job", "project"])
+def test_pytest_summary_uses_bound_ask_and_rejects_stale_replies(
+    tmp_path: Path, mismatch: str | None
+) -> None:
+    scope = VoiceScope(tmp_path, uuid4(), uuid4(), uuid4())
+    client = Mock(spec=ProjectClient)
+    session = ConsoleSession(lambda: client, Mock())
+
+    def answer(call: ProjectCall) -> DispatchReply:
+        assert call.operation == "ask" and call.summary_job_id == scope.summary_job_id
+        assert call.summary_job_id is not None
+        assert call.expected_project_id == scope.project_id and call.expected_root == tmp_path
+        return DispatchReply(
+            request_id=call.request_id,
+            identity=RuntimeIdentityData(
+                instance_id=uuid4() if mismatch == "daemon" else scope.daemon_id, pid=44
+            ),
+            result=SummarySuccess(
+                data=SummaryAnswer(
+                    project_id=str(uuid4() if mismatch == "project" else scope.project_id),
+                    root=str(tmp_path),
+                    observed_at=datetime.now(UTC),
+                    job_id=uuid4() if mismatch == "job" else call.summary_job_id,
+                    passed=1,
+                    failed=1,
+                    omitted_failures=0,
+                    summary="One assertion failed.",
+                    references=(
+                        SummaryReference(
+                            node_id="test_sample.py::test_one", path="test_sample.py", line=4
+                        ),
+                    ),
+                )
+            ),
+        )
+
+    client.execute.side_effect = answer
+    assert "Select a saved" in session.summarize_pytest(replace(scope, summary_job_id=None)).message
+    client.execute.assert_not_called()
+    result = session.summarize_pytest(scope)
+    spoken = session.summarize_pytest(scope, spoken=True)
+    assert result.target_scope == scope and spoken.target_scope == scope
+    if mismatch is None:
+        assert f"Saved pytest job: {scope.summary_job_id}" in result.message
+        assert "test_sample.py:4" in result.message
+        assert spoken.message == "1 passed and 1 failed. One assertion failed."
+    else:
+        assert result.refresh_needed and spoken.refresh_needed
+        assert "One assertion failed" not in result.message + spoken.message
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_select_and_explicitly_request_version_two_failed_retry(
+    tmp_path: Path, version: int
+) -> None:
+    scope = VoiceScope(tmp_path, uuid4(), uuid4())
+    old_job, new_job = uuid4(), uuid4()
+    saved = Mock(spec=FreshExecutionView)
+    saved.job_id, saved.project_id, saved.canonical_root = old_job, scope.project_id, tmp_path
+    saved.manifest = Mock(spec=GuardedExecutionManifest)
+    saved.claim_state = "finished"
+    pending = Mock(spec=FreshExecutionView)
+    pending.job_id, pending.project_id, pending.canonical_root = new_job, scope.project_id, tmp_path
+    pending.state, pending.claim_state = AuthorityState.PENDING, None
+    pending.approval_id, pending.manifest_digest = uuid4(), "a" * 64
+    operations = []
+
+    def review(call: FreshExecutionCall, expected: UUID) -> FreshExecutionReply:
+        assert expected == scope.daemon_id and call.job_id == old_job
+        assert not call.argv and not call.paths and call.reviewed_manifest_digest is None
+        operations.append(call.operation)
+        reply = Mock(spec=FreshExecutionReply)
+        reply.ok, reply.error, reply.identity = True, None, expected
+        reply.request_id, reply.operation = call.request_id, call.operation
+        reply.view = saved if call.operation == "tests.results" else pending
+        reply.completion = Mock(disposition="completed", payload_state="retained")
+        reply.pytest_result = Mock(
+            status="available", report=Mock(version=version, failures=(object(),))
+        )
+        return reply
+
+    session = ConsoleSession(Mock(), Mock(), voice_review=review)
+    selected = session.select_saved_pytest(scope, old_job).selection
+    assert isinstance(selected, SelectedPytest) and selected.retry_available == (version == 2)
+    assert operations == ["tests.results"]
+    assert session.request_failed_retry(scope, selected).review is None  # stale selection
+    assert operations == ["tests.results"]
+    outcome = session.request_failed_retry(replace(scope, summary_job_id=old_job), selected)
+    if version == 1:
+        assert outcome.review is None and operations == ["tests.results"]
+    else:
+        assert outcome.review is not None and outcome.review.view == pending
+        assert operations == ["tests.results", "tests.retry-failed"]
+        assert "Nothing was approved or started" in outcome.message
 
 
 def test_scoped_proposal_refuses_replacement_daemon_before_send(

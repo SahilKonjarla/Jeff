@@ -31,6 +31,7 @@ class VoiceScope:
     directory: Path
     project_id: UUID
     daemon_id: UUID
+    summary_job_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -325,6 +326,7 @@ class VoicePipeline:
         *,
         silent: bool = False,
         select_failures: FailureLookup | None = None,
+        select_summary: FailureLookup | None = None,
     ) -> None:
         if (
             (self._answer is not None and self._answer[0] != scope)
@@ -379,6 +381,17 @@ class VoicePipeline:
                 )
             if scope is not None and isinstance(result, str) and _is_branch_question(result):
                 self._submit(VoiceState.ASKING, self._ask, scope)
+            elif (
+                select_summary is not None
+                and scope is not None
+                and isinstance(result, str)
+                and _is_summary_question(result)
+            ):
+                lookup = select_summary(scope)
+                self._submit(
+                    VoiceState.ASKING,
+                    lookup or (lambda: "Select a saved pytest job before asking for a summary."),
+                )
             elif (
                 failures is not None
                 and scope is not None
@@ -543,6 +556,14 @@ def _is_branch_question(text: str | None) -> bool:
 def _is_failures_question(text: str) -> bool:
     return len(text) <= _MAX_TRANSCRIPT and (
         re.fullmatch(r"which\s+ones\s+failed[?.!]?$", text.strip().casefold()) is not None
+    )
+
+
+def _is_summary_question(text: str) -> bool:
+    return (
+        len(text) <= _MAX_TRANSCRIPT
+        and re.fullmatch(r"summarize\s+these\s+test\s+failures[?.!]?$", text.strip().casefold())
+        is not None
     )
 
 

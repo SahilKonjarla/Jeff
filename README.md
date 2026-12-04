@@ -169,6 +169,12 @@ are sent to the pinned local model, not logs, paths, or traceback text. This
 slice requires an [explicit isolated Ollama configuration](src/jeff/bootstrap/runtime/README.md#m08-local-pytest-summaries)
 and does not start Ollama or use cloud. Branch/change answers remain model-free.
 
+In ordinary Jeff.app, **Select saved pytest job…** sets the exact job for the
+current conversation. Use **Summarize these test failures** or say that phrase
+with hold-to-talk. The selection clears on connection or project changes. For
+an eligible failed report, **Request failed-test retry** creates a reviewable
+proposal only; Approve and Start are still separate.
+
 Use `jeff watch job <job-id>` to register a watch in the current project, then
 `jeff watch pending` to read terminal notifications. `jeff watch ack <notification-id>`
 acknowledges one notification. Reading does not acknowledge it: until acknowledged,

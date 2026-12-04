@@ -108,6 +108,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         scope: Callable[[], VoiceScope | None] = lambda: None,
         propose: Callable[[VoiceTestIntent], bool] | None = None,
         select_failures: FailureLookup | None = None,
+        select_summary: FailureLookup | None = None,
         quiet: Callable[[], bool] = lambda: False,
         spoken_notifications: bool = False,
         live: VoiceLiveOptions = NO_LIVE_OPTIONS,
@@ -119,6 +120,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
         self._pipeline, self._scope = pipeline, scope
         self._propose = propose
         self._select_failures = select_failures
+        self._select_summary = select_summary
         self._quiet = quiet
         self._spoken_available = spoken_notifications
         self._live = live
@@ -494,6 +496,7 @@ class VoiceControls(QtWidgets.QWidget):  # type: ignore[misc,unused-ignore]
                     self._scope(),
                     silent=self.silent.isChecked(),
                     select_failures=self._select_failures,
+                    select_summary=self._select_summary,
                 )
                 if pipeline.state is not before:
                     self._render_speech(pipeline.state)

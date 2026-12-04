@@ -6,6 +6,7 @@ late output or mutation after cancellation.
 
 from collections.abc import Callable
 from concurrent.futures import Executor, Future
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock
@@ -109,6 +110,38 @@ def test_stream_reports_speaking_only_after_output_starts() -> None:
     stream.stop.assert_called_once()
     assert rig.pipeline.state.value == VoiceState.OFF.value
     assert rig.pipeline.answer_for(rig.scope) == "The current branch is main."
+
+
+@pytest.mark.parametrize("scenario", ["selected", "missing", "changed_before_reply"])
+def test_summary_voice_uses_only_the_final_utterance_and_selected_job(scenario: str) -> None:
+    rig = Rig()
+    rig.transcript = "Summarize these test failures."
+    if scenario != "missing":
+        rig.scope = replace(rig.scope, summary_job_id=uuid4())
+    summary = Mock(return_value="One assertion failed.")
+    lookup = Mock(return_value=None if scenario == "missing" else summary)
+    rig.release_audio()
+    lookup.assert_not_called()
+    rig.run_next()
+    rig.pipeline.poll(rig.scope, select_summary=lookup)
+    lookup.assert_called_once_with(rig.scope)
+    assert rig.closed and not rig.spoken and not rig.requests
+    rig.run_next()
+    if scenario == "changed_before_reply":
+        changed = replace(rig.scope, summary_job_id=uuid4())
+        rig.pipeline.poll(changed, select_summary=lookup)
+        assert not rig.spoken and rig.pipeline.answer_for(changed) is None
+    else:
+        rig.pipeline.poll(rig.scope, select_summary=lookup)
+        assert rig.spoken == [
+            "Select a saved pytest job before asking for a summary."
+            if scenario == "missing"
+            else "One assertion failed."
+        ]
+    if scenario == "missing":
+        summary.assert_not_called()
+    else:
+        summary.assert_called_once_with()
 
 
 def test_release_then_recognize_then_dispatch_then_speak() -> None:
